@@ -12,9 +12,12 @@ alter table public.profiles
 create or replace function public.admin_set_hours_limit(target_user_id uuid, new_limit numeric)
 returns void as $$
 begin
-  if public.current_role() <> 'admin' then
+  if public.current_role() is distinct from 'admin' then
     raise exception 'Pouze admin může měnit limit hodin.';
   end if;
   update public.profiles set monthly_hours_limit = new_limit where id = target_user_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.admin_set_hours_limit(uuid, numeric) from public, anon;
+grant execute on function public.admin_set_hours_limit(uuid, numeric) to authenticated;

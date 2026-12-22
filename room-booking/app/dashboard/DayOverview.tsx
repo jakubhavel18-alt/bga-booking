@@ -1,13 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { Room, Booking } from "@/lib/types";
-import { addDaysLocalStr, startOfWeekLocalStr, toLocalDateStr, todayLocalStr } from "@/lib/date";
+import {
+  addDaysLocalStr,
+  fmtDay,
+  fmtTime,
+  localToIso,
+  startOfWeekLocalStr,
+  toLocalDateStr,
+  toLocalTimeStr,
+  todayLocalStr,
+} from "@/lib/date";
+import { bookingErrorText, fetchBookings } from "@/lib/bookings";
 
 const WINDOW_START = 7; // 07:00
 const WINDOW_END = 21; // 21:00
-const TOTAL_MINUTES = (WINDOW_END - WINDOW_START) * 60;
 // Výchozí délka nové rezervace založené klikem v přehledu.
 const DEFAULT_DURATION_MIN = 60;
 // Přetažením i klikem se čas zaokrouhluje na tohle — ať netrefíte
@@ -19,6 +28,7 @@ type ViewMode = "day" | "week";
 type DragState = {
   bookingId: string;
   startClientX: number;
+  startClientY: number;
   origStartMs: number;
   durationMs: number;
   moved: boolean;
@@ -31,6 +41,8 @@ type DragState = {
   origRoomId: string;
   currentRoomId: string;
   rowOffsetPx: number;
+  // Kurzor je nad trvale obsazenou místností, tam rezervace nesmí.
+  overLocked: boolean;
 };
 
 function roomCode(rooms: Room[], room: Room) {
@@ -38,19 +50,30 @@ function roomCode(rooms: Room[], room: Room) {
   return `R-${String(idx + 1).padStart(2, "0")}`;
 }
 
-function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString("cs-CZ", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function fmtDayHeader(dateStr: string) {
+  return fmtDay(localToIso(dateStr, "12:00"));
 }
 
-function fmtDayHeader(dateStr: string) {
-  return new Date(`${dateStr}T00:00:00`).toLocaleDateString("cs-CZ", {
-    weekday: "short",
-    day: "numeric",
-    month: "numeric",
-  });
+// Minuty od půlnoci daného dne v čase budovy (jiný den = před 0 / po 24:00).
+function minutesInDay(iso: string, dayStr: string) {
+  const d = new Date(iso);
+  const day = toLocalDateStr(d);
+  if (day < dayStr) return 0;
+  if (day > dayStr) return 24 * 60;
+  const [h, m] = toLocalTimeStr(d).split(":").map(Number);
+  return h * 60 + m;
+}
+
+// Běžně 7–21 h. Když je v ten den rezervace dřív nebo později, osa se
+// rozšíří, ať žádná nezůstane schovaná za okrajem.
+function windowFor(bookings: Booking[], dayStr: string) {
+  let start = WINDOW_START;
+  let end = WINDOW_END;
+  for (const b of bookings) {
+    start = Math.min(start, Math.floor(minutesInDay(b.starts_at, dayStr) / 60));
+    end = Math.max(end, Math.ceil(minutesInDay(b.ends_at, dayStr) / 60));
+  }
+  return { start, end };
 }
 
 function minutesToTime(totalMin: number) {
@@ -92,6 +115,7 @@ export default function DayOverview({
   const [date, setDate] = useState(todayLocalStr());
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   // Otevřená "bublina" s detailem rezervace (kdo, popis, čas) po kliknutí
   // na termín — hlavně pro mobil, kde na title tooltip nikdo neklikne.
   const [detailBookingId, setDetailBookingId] = useState<string | null>(null);
@@ -106,50 +130,67 @@ export default function DayOverview({
   const rangeStart = viewMode === "week" ? weekStart : date;
   const rangeEnd = viewMode === "week" ? weekDates[6] : date;
 
+  // Rozdělaný drag se týká konkrétní rezervace — refy, ať pointerup vždy
+  // vidí poslední pozici z pointermove (ne zastaralou z uzávěru).
+  const draggingRef = useRef<DragState | null>(null);
+
+  // Rozsah osy se mění jen s načtením dat, ne během přetahování.
+  const [hoursWindow, setHoursWindow] = useState({ start: WINDOW_START, end: WINDOW_END });
+  const loadSeq = useRef(0);
+  const loadedRange = useRef("");
+
   const load = useCallback(async (start: string, end: string) => {
-    setLoading(true);
-    const supabase = createClient();
-    const rangeStartIso = new Date(`${start}T00:00:00`).toISOString();
-    const rangeEndIso = new Date(`${end}T23:59:59`).toISOString();
-    const { data } = await supabase
-      .from("bookings")
-      .select("*, profiles(email, full_name)")
-      .lt("starts_at", rangeEndIso)
-      .gt("ends_at", rangeStartIso)
-      .order("starts_at");
-    setBookings((data as unknown as Booking[]) ?? []);
+    const seq = ++loadSeq.current;
+    const range = `${start}/${end}`;
+    const sameRange = loadedRange.current === range;
+    if (!sameRange) setLoading(true);
+    const data = await fetchBookings(
+      createClient(),
+      localToIso(start, "00:00"),
+      localToIso(addDaysLocalStr(end, 1), "00:00")
+    );
+    // Mezitím se přepnul den nebo někdo začal táhnout termín: výsledek zahodit.
+    if (seq !== loadSeq.current || draggingRef.current) return;
     setLoading(false);
+    setLoadError(!data);
+    if (data) {
+      loadedRange.current = range;
+      setBookings(data);
+      setHoursWindow(windowFor(start === end ? data : [], start));
+    } else if (!sameRange) {
+      setBookings([]);
+    }
   }, []);
 
   useEffect(() => {
     load(rangeStart, rangeEnd);
   }, [rangeStart, rangeEnd, load, refreshKey]);
 
-  // Rozdělaný drag se týká konkrétní rezervace — refy, ať pointerup vždy
-  // vidí poslední pozici z pointermove (ne zastaralou z uzávěru).
-  const draggingRef = useRef<DragState | null>(null);
-
   function shiftRange(delta: number) {
     const step = viewMode === "week" ? delta * 7 : delta;
     setDate((d) => addDaysLocalStr(d, step));
   }
 
-  const hourCount = WINDOW_END - WINDOW_START;
-  const hours = Array.from({ length: hourCount + 1 }, (_, i) => WINDOW_START + i);
+  const hourCount = hoursWindow.end - hoursWindow.start;
+  const totalMinutes = hourCount * 60;
+  const hours = Array.from({ length: hourCount + 1 }, (_, i) => hoursWindow.start + i);
 
   function pct(iso: string) {
-    const d = new Date(iso);
-    const minutes = (d.getHours() - WINDOW_START) * 60 + d.getMinutes();
-    return Math.min(100, Math.max(0, (minutes / TOTAL_MINUTES) * 100));
+    const minutes = minutesInDay(iso, date) - hoursWindow.start * 60;
+    return Math.min(100, Math.max(0, (minutes / totalMinutes) * 100));
   }
 
   const today = todayLocalStr();
-  const isToday = date === today;
-  const now = new Date();
-  const nowPct = Math.min(
-    100,
-    Math.max(0, (((now.getHours() - WINDOW_START) * 60 + now.getMinutes()) / TOTAL_MINUTES) * 100)
-  );
+  // Čára "teď" se kreslí až v prohlížeči a každou minutu se posune.
+  const [nowIso, setNowIso] = useState<string | null>(null);
+  useEffect(() => {
+    const tick = () => setNowIso(new Date().toISOString());
+    tick();
+    const timer = window.setInterval(tick, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const nowPct = nowIso && toLocalDateStr(new Date(nowIso)) === date ? pct(nowIso) : null;
+  const showNow = nowPct !== null && nowPct > 0 && nowPct < 100;
 
   const visibleRooms = visibleRoomIds ? rooms.filter((r) => visibleRoomIds.includes(r.id)) : rooms;
 
@@ -172,19 +213,25 @@ export default function DayOverview({
     setDetailBookingId(null);
     const rect = e.currentTarget.getBoundingClientRect();
     const p = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-    const rawMin = p * TOTAL_MINUTES;
+    const rawMin = p * totalMinutes;
     const snappedMin = Math.round(rawMin / SNAP_MIN) * SNAP_MIN;
-    const startTotalMin = Math.min(
-      WINDOW_START * 60 + snappedMin,
-      WINDOW_END * 60 - SNAP_MIN
-    );
-    const endTotalMin = Math.min(startTotalMin + DEFAULT_DURATION_MIN, WINDOW_END * 60);
+    // 23:59 = poslední čas, který umí pole "Do" (24:00 neexistuje).
+    const windowEndMin = Math.min(hoursWindow.end * 60, 24 * 60 - 1);
+    const startTotalMin = Math.min(hoursWindow.start * 60 + snappedMin, hoursWindow.end * 60 - SNAP_MIN);
+    const endTotalMin = Math.min(startTotalMin + DEFAULT_DURATION_MIN, windowEndMin);
     onCreateBooking(room.id, date, minutesToTime(startTotalMin), minutesToTime(endTotalMin));
   }
 
-  function handleWeekCellClick(room: Room, dayStr: string, hasBookings: boolean) {
-    if (!onCreateBooking || hasBookings) return;
-    onCreateBooking(room.id, dayStr, "09:00", "10:00");
+  // Týden: nabídne hodinu od 9:00, u obsazeného dne až po poslední rezervaci
+  // a u dneška ne dřív než teď.
+  function handleWeekCellClick(room: Room, dayStr: string, dayBookings: Booking[]) {
+    if (!onCreateBooking) return;
+    setDetailBookingId(null);
+    const taken = dayBookings.map((b) => minutesInDay(b.ends_at, dayStr));
+    const nowMin = dayStr === today ? minutesInDay(new Date().toISOString(), dayStr) : 0;
+    const earliest = Math.max(9 * 60, nowMin, ...taken);
+    const startMin = Math.min(Math.ceil(earliest / SNAP_MIN) * SNAP_MIN, 23 * 60 - SNAP_MIN);
+    onCreateBooking(room.id, dayStr, minutesToTime(startMin), minutesToTime(startMin + DEFAULT_DURATION_MIN));
   }
 
   function handleBlockPointerDown(e: ReactPointerEvent<HTMLDivElement>, b: Booking) {
@@ -196,6 +243,7 @@ export default function DayOverview({
     draggingRef.current = {
       bookingId: b.id,
       startClientX: e.clientX,
+      startClientY: e.clientY,
       origStartMs,
       durationMs: origEndMs - origStartMs,
       moved: false,
@@ -204,6 +252,7 @@ export default function DayOverview({
       origRoomId: b.room_id,
       currentRoomId: b.room_id,
       rowOffsetPx: 0,
+      overLocked: false,
     };
   }
 
@@ -212,13 +261,14 @@ export default function DayOverview({
     if (!dragging) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const deltaPx = e.clientX - dragging.startClientX;
-    if (Math.abs(deltaPx) > 4) dragging.moved = true;
-    const deltaMin = (deltaPx / rect.width) * TOTAL_MINUTES;
+    // Počítá se i svislý pohyb, jinak nejde přetáhnout rovně do jiné místnosti.
+    if (Math.hypot(deltaPx, e.clientY - dragging.startClientY) > 4) dragging.moved = true;
+    if (!dragging.moved) return;
+    const deltaMin = (deltaPx / rect.width) * totalMinutes;
     const snappedDeltaMin = Math.round(deltaMin / SNAP_MIN) * SNAP_MIN;
 
-    const dayBaseMs = new Date(`${date}T00:00:00`).getTime();
-    const windowStartMs = dayBaseMs + WINDOW_START * 3600000;
-    const windowEndMs = dayBaseMs + WINDOW_END * 3600000;
+    const windowStartMs = new Date(localToIso(date, minutesToTime(hoursWindow.start * 60))).getTime();
+    const windowEndMs = windowStartMs + totalMinutes * 60000;
 
     let newStart = dragging.origStartMs + snappedDeltaMin * 60000;
     let newEnd = newStart + dragging.durationMs;
@@ -237,17 +287,17 @@ export default function DayOverview({
     // zůstává v DOM ve svém původním řádku (jinak by se ztratil pointer
     // capture), místo toho ho jen vizuálně posuneme svislým transformem
     // do řádku pod kurzorem.
-    if (dragging.moved) {
-      const hoveredEl = document
-        .elementFromPoint(e.clientX, e.clientY)
-        ?.closest("[data-room-id]") as HTMLElement | null;
-      if (hoveredEl) {
-        dragging.currentRoomId = hoveredEl.getAttribute("data-room-id") ?? dragging.origRoomId;
-        dragging.rowOffsetPx = hoveredEl.getBoundingClientRect().top - rect.top;
-      } else {
-        dragging.currentRoomId = dragging.origRoomId;
-        dragging.rowOffsetPx = 0;
-      }
+    const hoveredEl = document
+      .elementFromPoint(e.clientX, e.clientY)
+      ?.closest("[data-room-id]") as HTMLElement | null;
+    const hoveredId = hoveredEl?.getAttribute("data-room-id") ?? null;
+    dragging.overLocked = !!rooms.find((r) => r.id === hoveredId)?.permanent_occupant;
+    if (hoveredEl && hoveredId && !dragging.overLocked) {
+      dragging.currentRoomId = hoveredId;
+      dragging.rowOffsetPx = hoveredEl.getBoundingClientRect().top - rect.top;
+    } else {
+      dragging.currentRoomId = dragging.origRoomId;
+      dragging.rowOffsetPx = 0;
     }
 
     setBookings((prev) =>
@@ -270,7 +320,14 @@ export default function DayOverview({
       return;
     }
 
+    if (dragging.overLocked) {
+      setDragError("Tohle místo je trvale obsazené, rezervace zůstala, kde byla.");
+      await load(rangeStart, rangeEnd);
+      return;
+    }
+
     const roomChanged = dragging.currentRoomId !== dragging.origRoomId;
+    if (!roomChanged && dragging.previewStartMs === dragging.origStartMs) return;
 
     // Optimisticky přeřadit blok do cílové místnosti hned — vizuální
     // svislý posun (rowOffsetPx) končí spolu s draggingRef, takže tenhle
@@ -293,9 +350,11 @@ export default function DayOverview({
 
     if (error) {
       setDragError(
-        error.message.toLowerCase().includes("exclude") || error.code === "23P01"
-          ? "V tomto čase je místnost už obsazená — přetažení se nepovedlo."
-          : "Přesun se nepodařilo uložit."
+        bookingErrorText(
+          error,
+          "V tomto čase je místnost už obsazená — přetažení se nepovedlo.",
+          "Přesun se nepodařilo uložit."
+        )
       );
       await load(rangeStart, rangeEnd); // vrátit zpátky podle serveru
     } else {
@@ -313,7 +372,11 @@ export default function DayOverview({
   async function handleDetailCancel(bookingId: string) {
     if (!confirm("Zrušit tuhle rezervaci?")) return;
     const supabase = createClient();
-    await supabase.from("bookings").delete().eq("id", bookingId);
+    const { error } = await supabase.from("bookings").delete().eq("id", bookingId);
+    if (error) {
+      alert("Rezervaci se nepodařilo zrušit. Zkuste to znovu.");
+      return;
+    }
     setBookings((prev) => prev.filter((b) => b.id !== bookingId));
     setDetailBookingId(null);
     onBookingsChanged?.();
@@ -369,6 +432,7 @@ export default function DayOverview({
             type="date"
             value={date}
             onChange={(e) => {
+              if (!e.target.value) return;
               setDate(e.target.value);
               setDetailBookingId(null);
             }}
@@ -394,7 +458,7 @@ export default function DayOverview({
       )}
 
       {viewMode === "day" ? (
-        <div className="overview-grid">
+        <div className="overview-grid" style={{ "--hours": hourCount } as CSSProperties}>
           <div className="overview-hours">
             <div className="overview-row-label" />
             <div className="overview-row-track">
@@ -402,7 +466,7 @@ export default function DayOverview({
                 <span
                   key={h}
                   className="overview-hour"
-                  style={{ left: `${((h - WINDOW_START) / hourCount) * 100}%` }}
+                  style={{ left: `${((h - hoursWindow.start) / hourCount) * 100}%` }}
                 >
                   {String(h).padStart(2, "0")}
                 </span>
@@ -439,11 +503,11 @@ export default function DayOverview({
                     </div>
                   ) : (
                     <>
-                  {isToday && <div className="overview-now" style={{ left: `${nowPct}%` }} />}
+                  {showNow && <div className="overview-now" style={{ left: `${nowPct}%` }} />}
                   {roomBookings.map((b) => {
                     const left = pct(b.starts_at);
                     const width = Math.max(pct(b.ends_at) - left, 1.5);
-                    const who = b.profiles?.full_name || b.profiles?.email?.split("@")[0] || "";
+                    const who = b.who ?? "Obsazeno";
                     const manageable = canManageBooking(b);
                     const isBeingDragged = dragging?.bookingId === b.id && dragging.moved;
                     const offsetY = isBeingDragged ? dragging!.rowOffsetPx : 0;
@@ -461,7 +525,10 @@ export default function DayOverview({
                         title={`${fmtTime(b.starts_at)}–${fmtTime(b.ends_at)} · ${who}${
                           b.purpose ? " · " + b.purpose : ""
                         }`}
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!manageable) setDetailBookingId(b.id);
+                        }}
                         onPointerDown={(e) => handleBlockPointerDown(e, b)}
                       >
                         <span className="overview-block-label">{who}</span>
@@ -526,20 +593,23 @@ export default function DayOverview({
                       <td
                         key={d}
                         className={`week-cell ${d === today ? "week-today" : ""} ${
-                          onCreateBooking && dayBookings.length === 0 ? "week-cell-clickable" : ""
+                          onCreateBooking ? "week-cell-clickable" : ""
                         }`}
-                        onClick={() => handleWeekCellClick(room, d, dayBookings.length > 0)}
+                        onClick={() => handleWeekCellClick(room, d, dayBookings)}
                       >
                         {dayBookings.length === 0 ? (
                           <span className="week-cell-empty">—</span>
                         ) : (
                           dayBookings.map((b) => {
-                            const who =
-                              b.profiles?.full_name || b.profiles?.email?.split("@")[0] || "";
+                            const who = b.who ?? "Obsazeno";
                             return (
                               <div
                                 key={b.id}
                                 className={`week-cell-booking ${room.type}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDetailBookingId(b.id);
+                                }}
                                 title={`${fmtTime(b.starts_at)}–${fmtTime(b.ends_at)} · ${who}${
                                   b.purpose ? " · " + b.purpose : ""
                                 }`}
@@ -576,16 +646,19 @@ export default function DayOverview({
           </table>
         </div>
       )}
+      {loadError && (
+        <p className="form-error">Obsazenost se nepodařilo načíst. Zkuste obnovit stránku.</p>
+      )}
       {loading && <p style={{ fontSize: 12, color: "#55617a", marginTop: 6 }}>Načítám…</p>}
 
       {detailBooking && (
         <div className="overview-detail-overlay" onClick={() => setDetailBookingId(null)}>
           <div className="overview-detail-card" onClick={(e) => e.stopPropagation()}>
             <div className="overview-detail-time">
-              {fmtTime(detailBooking.starts_at)}–{fmtTime(detailBooking.ends_at)}
+              {fmtDay(detailBooking.starts_at)} · {fmtTime(detailBooking.starts_at)}–{fmtTime(detailBooking.ends_at)}
             </div>
             <div className="overview-detail-who">
-              {detailBooking.profiles?.full_name || detailBooking.profiles?.email || "Neznámý"}
+              {detailBooking.who ?? "Obsazeno"}
             </div>
             {detailBooking.purpose && (
               <div className="overview-detail-purpose">{detailBooking.purpose}</div>

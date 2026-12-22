@@ -1,53 +1,49 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Header from "@/app/components/Header";
 import DayOverview from "./DayOverview";
 import type { Profile, Room, Booking, FloorplanLabel } from "@/lib/types";
-import { addDaysLocalStr, toLocalDateStr, todayLocalStr } from "@/lib/date";
+import {
+  addDaysLocalStr,
+  addMonthsLocalStr,
+  fmtDay,
+  fmtTime,
+  localToIso,
+  toLocalDateStr,
+  toLocalTimeStr,
+  todayLocalStr,
+} from "@/lib/date";
+import { bookingErrorText, fetchBookings, isConflict } from "@/lib/bookings";
 import { FLOORS } from "@/lib/floors";
 
 // Zaokrouhlí čas nahoru na nejbližších 5 minut — pro "rezervovat od teď".
 function roundedTime(date: Date) {
   const ms = 1000 * 60 * 5;
-  const rounded = new Date(Math.ceil(date.getTime() / ms) * ms);
-  return rounded.toTimeString().slice(0, 5);
+  return toLocalTimeStr(new Date(Math.ceil(date.getTime() / ms) * ms));
 }
 
-function fmtTime(iso: string) {
-  return new Date(iso).toLocaleTimeString("cs-CZ", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function fmtDay(iso: string) {
-  return new Date(iso).toLocaleDateString("cs-CZ", {
-    weekday: "short",
-    day: "numeric",
-    month: "numeric",
-  });
+// Výchozí konec za hodinu. Pozdě večer nejvýš 23:59, ať nepřeteče do dalšího dne.
+function defaultEnd() {
+  const end = roundedTime(new Date(Date.now() + 60 * 60000));
+  return end > roundedTime(new Date()) ? end : "23:59";
 }
 
 function fmtDateShort(dateStr: string) {
-  return new Date(`${dateStr}T00:00:00`).toLocaleDateString("cs-CZ", {
-    day: "numeric",
-    month: "numeric",
-  });
+  const [, m, d] = dateStr.split("-").map(Number);
+  return `${d}. ${m}.`;
 }
 
 type Recurrence = "none" | "weekly" | "monthly";
 
 // Vrátí datum posunuté o n opakování dopředu (týden/měsíc), jako řetězec YYYY-MM-DD.
 function addPeriod(dateStr: string, freq: Exclude<Recurrence, "none">, n: number) {
-  if (freq === "weekly") {
-    return addDaysLocalStr(dateStr, 7 * n);
-  }
-  const d = new Date(`${dateStr}T00:00:00`);
-  d.setMonth(d.getMonth() + n);
-  return toLocalDateStr(d);
+  return freq === "weekly" ? addDaysLocalStr(dateStr, 7 * n) : addMonthsLocalStr(dateStr, n);
 }
+
+// Jak často se obsazenost sama obnoví (rezervace od ostatních).
+const REFRESH_MS = 60_000;
 
 // Bezpečnostní strop, ať překlep v datu konce (např. o pár let dál) nezaloží
 // stovky rezervací najednou.
@@ -85,7 +81,7 @@ export default function DashboardClient({
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(initialSelectedRoomId);
   const [date, setDate] = useState(() => todayLocalStr());
   const [start, setStart] = useState(() => roundedTime(new Date()));
-  const [end, setEnd] = useState(() => roundedTime(new Date(Date.now() + 60 * 60000)));
+  const [end, setEnd] = useState(defaultEnd);
   const [purpose, setPurpose] = useState("");
   const [recurrence, setRecurrence] = useState<Recurrence>("none");
   const [recurrenceEnd, setRecurrenceEnd] = useState("");
@@ -309,18 +305,31 @@ export default function DashboardClient({
   async function refresh() {
     const supabase = createClient();
     const since = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
-    const [{ data: r }, { data: b }] = await Promise.all([
+    const [{ data: r }, b] = await Promise.all([
       supabase.from("rooms").select("*").order("name"),
-      supabase
-        .from("bookings")
-        .select("*, profiles(email, full_name)")
-        .gte("ends_at", since)
-        .order("starts_at"),
+      fetchBookings(supabase, since),
     ]);
     if (r) setRooms(r);
-    if (b) setBookings(b as unknown as Booking[]);
+    if (b) setBookings(b);
     setBookingsVersion((v) => v + 1);
   }
+
+  // Rezervace od ostatních: obnovit každou minutu a po návratu do okna.
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  });
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") refreshRef.current();
+    };
+    const timer = window.setInterval(tick, REFRESH_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
 
   // Klik na volné místo v Denním/Týdenním přehledu ("okno v kalendáři")
   // otevře panel dané místnosti rovnou s předvyplněným datem a časem —
@@ -347,8 +356,16 @@ export default function DashboardClient({
     setFormError(null);
     setFormNotice(null);
 
-    if (new Date(`${date}T${end}:00`) <= new Date(`${date}T${start}:00`)) {
+    if (end <= start) {
       setFormError("Konec musí být po začátku.");
+      return;
+    }
+    // Admin smí zapsat rezervaci zpětně. Stejně to hlídá i databáze.
+    if (
+      profile.role !== "admin" &&
+      new Date(localToIso(date, start)).getTime() < Date.now() - 15 * 60000
+    ) {
+      setFormError("Do minulosti rezervovat nejde.");
       return;
     }
 
@@ -364,12 +381,18 @@ export default function DashboardClient({
         setFormError("Konec opakování musí být až po prvním termínu.");
         return;
       }
-      let n = 1;
-      while (occurrenceDates.length < MAX_OCCURRENCES) {
+      for (let n = 1; ; n++) {
         const next = addPeriod(date, recurrence, n);
         if (next > recurrenceEnd) break;
+        if (occurrenceDates.length === MAX_OCCURRENCES) {
+          setFormError(
+            `Najednou jde založit nejvýš ${MAX_OCCURRENCES} termínů (do ${fmtDateShort(
+              occurrenceDates[MAX_OCCURRENCES - 1]
+            )} ${occurrenceDates[MAX_OCCURRENCES - 1].slice(0, 4)}). Zkraťte konec opakování.`
+          );
+          return;
+        }
         occurrenceDates.push(next);
-        n++;
       }
     }
 
@@ -385,22 +408,22 @@ export default function DashboardClient({
     const supabase = createClient();
     let successCount = 0;
     const conflictDates: string[] = [];
-    let otherError = false;
+    let otherError: string | null = null;
 
     for (const d of occurrenceDates) {
       const { error } = await supabase.from("bookings").insert({
         room_id: selectedRoomId,
         user_id: profile.id,
-        starts_at: new Date(`${d}T${start}:00`).toISOString(),
-        ends_at: new Date(`${d}T${end}:00`).toISOString(),
+        starts_at: localToIso(d, start),
+        ends_at: localToIso(d, end),
         purpose: purpose || null,
         recurrence_group_id: groupId,
       });
       if (error) {
-        if (error.message.toLowerCase().includes("exclude") || error.code === "23P01") {
+        if (isConflict(error)) {
           conflictDates.push(d);
         } else {
-          otherError = true;
+          otherError = bookingErrorText(error, "", "Rezervaci se nepodařilo uložit. Zkuste to znovu.");
         }
       } else {
         successCount++;
@@ -414,12 +437,16 @@ export default function DashboardClient({
         return;
       }
       if (otherError) {
-        setFormError("Rezervaci se nepodařilo uložit. Zkuste to znovu.");
+        setFormError(otherError);
         return;
       }
+      setFormNotice(
+        `Rezervováno: ${selectedRoom?.name ?? "místnost"}, ${fmtDay(localToIso(date, start))}, ${start}–${end}.`
+      );
     } else if (successCount === 0) {
       setFormError(
-        "Žádný z termínů se nepodařilo zarezervovat — všechny kolidují s existující rezervací."
+        otherError ??
+          "Žádný z termínů se nepodařilo zarezervovat — všechny kolidují s existující rezervací."
       );
       return;
     } else {
@@ -428,7 +455,7 @@ export default function DashboardClient({
         parts.push(`Obsazeno bylo u: ${conflictDates.map(fmtDateShort).join(", ")}.`);
       }
       if (otherError) {
-        parts.push("U některých termínů nastala chyba — zkuste je založit ručně.");
+        parts.push(`Některé termíny se nezaložily: ${otherError}`);
       }
       setFormNotice(parts.join(" "));
     }
@@ -438,23 +465,26 @@ export default function DashboardClient({
   }
 
   async function handleCancel(bookingId: string) {
+    if (!confirm("Zrušit tuhle rezervaci?")) return;
     const supabase = createClient();
-    await supabase.from("bookings").delete().eq("id", bookingId);
+    const { error } = await supabase.from("bookings").delete().eq("id", bookingId);
+    if (error) alert("Rezervaci se nepodařilo zrušit. Zkuste to znovu.");
     await refresh();
   }
 
   async function handleCancelSeries(groupId: string) {
     if (!confirm("Zrušit všechny termíny téhle opakované rezervace?")) return;
     const supabase = createClient();
-    await supabase.from("bookings").delete().eq("recurrence_group_id", groupId);
+    const { error } = await supabase.from("bookings").delete().eq("recurrence_group_id", groupId);
+    if (error) alert("Sérii se nepodařilo zrušit. Zkuste to znovu.");
     await refresh();
   }
 
   function startEditBooking(b: Booking) {
     setEditingBookingId(b.id);
     setEditDate(toLocalDateStr(new Date(b.starts_at)));
-    setEditStart(new Date(b.starts_at).toTimeString().slice(0, 5));
-    setEditEnd(new Date(b.ends_at).toTimeString().slice(0, 5));
+    setEditStart(toLocalTimeStr(new Date(b.starts_at)));
+    setEditEnd(toLocalTimeStr(new Date(b.ends_at)));
     setEditError(null);
   }
 
@@ -465,7 +495,11 @@ export default function DashboardClient({
 
   async function saveEditBooking(bookingId: string) {
     setEditError(null);
-    if (new Date(`${editDate}T${editEnd}:00`) <= new Date(`${editDate}T${editStart}:00`)) {
+    if (!editDate || !editStart || !editEnd) {
+      setEditError("Vyplňte datum i čas.");
+      return;
+    }
+    if (editEnd <= editStart) {
       setEditError("Konec musí být po začátku.");
       return;
     }
@@ -474,17 +508,19 @@ export default function DashboardClient({
     const { error } = await supabase
       .from("bookings")
       .update({
-        starts_at: new Date(`${editDate}T${editStart}:00`).toISOString(),
-        ends_at: new Date(`${editDate}T${editEnd}:00`).toISOString(),
+        starts_at: localToIso(editDate, editStart),
+        ends_at: localToIso(editDate, editEnd),
       })
       .eq("id", bookingId);
     setEditSaving(false);
     if (error) {
-      if (error.message.toLowerCase().includes("exclude") || error.code === "23P01") {
-        setEditError("V tomto novém čase je místnost už obsazená.");
-      } else {
-        setEditError("Změnu se nepodařilo uložit. Zkuste to znovu.");
-      }
+      setEditError(
+        bookingErrorText(
+          error,
+          "V tomto novém čase je místnost už obsazená.",
+          "Změnu se nepodařilo uložit. Zkuste to znovu."
+        )
+      );
       return;
     }
     setEditingBookingId(null);
@@ -495,7 +531,7 @@ export default function DashboardClient({
   // konkrétní místnosti, tak v "Moje rezervace" (tam navíc s názvem
   // místnosti, ať je jasné, čeho se termín týká).
   function renderBookingRow(b: Booking, showRoomName = false) {
-    const canManage = b.user_id === profile?.id || profile?.role === "admin";
+    const canManage = !!profile && (b.user_id === profile.id || profile.role === "admin");
     const isEditing = editingBookingId === b.id;
     const bookingRoom = rooms.find((r) => r.id === b.room_id);
     return (
@@ -555,7 +591,7 @@ export default function DashboardClient({
                 {b.recurrence_group_id && <span className="recurrence-tag"> · opakuje se</span>}
               </div>
               <div className="who">
-                {b.profiles?.full_name || b.profiles?.email || "Neznámý"}
+                {b.who ?? "Obsazeno"}
                 {b.purpose ? ` — ${b.purpose}` : ""}
               </div>
             </div>
@@ -741,6 +777,7 @@ export default function DashboardClient({
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
+                    min={profile?.role === "admin" ? undefined : todayLocalStr()}
                     required
                   />
                 </div>
@@ -815,7 +852,7 @@ export default function DashboardClient({
               </p>
             ) : (
               <p className="viewer-notice">
-                Obsazenost vidíte i bez přihlášení. Pro vytvoření rezervace se
+                Obsazenost vidíte i bez přihlášení, jména ne. Pro vytvoření rezervace se
                 prosím{" "}
                 <a href={`/login?next=${encodeURIComponent(`/dashboard?room=${selectedRoomId}`)}`}>
                   přihlaste

@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import DashboardClient from "./DashboardClient";
+import { fetchBookings } from "@/lib/bookings";
 
 export default async function DashboardPage({
   searchParams,
@@ -36,11 +37,7 @@ export default async function DashboardPage({
 
   // Rezervace od včerejška dál stačí (minulé si appka po straně odfiltruje)
   const since = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
-  const { data: bookings } = await supabase
-    .from("bookings")
-    .select("*, profiles(email, full_name)")
-    .gte("ends_at", since)
-    .order("starts_at");
+  const bookings = await fetchBookings(supabase, since);
 
   // Skupina místností: má-li člověk (ne admin) přiřazenou skupinu, appka
   // mu ukáže jen místnosti v ní (např. "Fixní místo" = jen zasedačky a

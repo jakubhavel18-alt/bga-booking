@@ -61,13 +61,17 @@ export interface Room {
 export interface Booking {
   id: string;
   room_id: string;
-  user_id: string;
+  // NULL = cizí rezervace, kterou dotyčný nemůže spravovat.
+  user_id: string | null;
   starts_at: string;
   ends_at: string;
   purpose: string | null;
   // Sdílené appkou vygenerované UUID pro všechny termíny jedné opakované
   // rezervace (týdně/měsíčně) — NULL u jednorázové rezervace.
   recurrence_group_id: string | null;
-  created_at: string;
+  // Jen ve Správě (čte se tam přímo tabulka).
+  created_at?: string;
   profiles?: { email: string; full_name: string | null } | null;
+  // Kdo rezervoval — z funkce get_bookings, NULL = dotyčný to nemá vidět.
+  who?: string | null;
 }

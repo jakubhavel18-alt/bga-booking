@@ -49,9 +49,12 @@ create policy "room_group_rooms_admin_all" on public.room_group_rooms
 create or replace function public.admin_set_room_group(target_user_id uuid, new_group_id uuid)
 returns void as $$
 begin
-  if public.current_role() <> 'admin' then
+  if public.current_role() is distinct from 'admin' then
     raise exception 'Pouze admin může měnit skupinu místností.';
   end if;
   update public.profiles set room_group_id = new_group_id where id = target_user_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.admin_set_room_group(uuid, uuid) from public, anon;
+grant execute on function public.admin_set_room_group(uuid, uuid) to authenticated;

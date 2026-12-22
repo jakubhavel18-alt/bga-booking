@@ -3,14 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-
-// Jen relativní cesta (žádné "//jinydomena.cz" ani "https://…") — ať tenhle
-// parametr nejde zneužít k přesměrování mimo appku.
-function safeNextPath(value: string | null) {
-  if (!value) return "/dashboard";
-  if (!value.startsWith("/") || value.startsWith("//")) return "/dashboard";
-  return value;
-}
+import { safeNextPath } from "@/lib/safe-path";
 
 type Mode = "login" | "signup" | "forgot";
 

@@ -3,7 +3,7 @@
 Webová appka na rezervaci 6–15 místností a prostor: jednoduchý půdorys,
 3 úrovně přístupu (admin / rezervující / jen náhled) a přihlášení e-mailem
 a heslem — funguje pro kohokoli, bez Microsoft nebo Google účtu. Náhled
-(obsazenost, kdo co rezervoval) je veřejný i bez přihlášení — účet je
+(jen obsazenost, bez jmen a účelu) je veřejný i bez přihlášení — účet je
 potřeba až na samotné vytvoření/zrušení rezervace.
 
 Běží zdarma na **Vercelu** (hosting appky) + **Supabase** (databáze a přihlašování).
@@ -122,9 +122,8 @@ vypadá na Půdorysu.
 ## Krok 6a — Veřejný náhled bez přihlášení
 
 Appka teď funguje tak, že se **kdokoli s odkazem podívá na Půdorys a Denní
-přehled i bez účtu** (kdo co rezervoval včetně jména/e-mailu je vidět
-veřejně — pokud byste tohle náhodou nechtěli, dejte vědět, dá se to i
-schovat jen pro přihlášené). Rezervovat nebo rušit rezervaci pořád jde
+přehled i bez účtu**, ale jen obsazenost. Jméno a účel vidí až lidé s právem
+rezervovat a admin, e-maily jen admin. Rezervovat nebo rušit rezervaci pořád jde
 jen po přihlášení.
 
 Na **novém** projektu tohle appka umí rovnou, není potřeba nic navíc — je
@@ -295,6 +294,22 @@ natrvalo neuloží, ani na novém, ani na starém projektu.
 
 Na **novém** projektu je tohle už součástí `schema.sql`, tenhle krok netřeba
 dělat.
+
+## Krok 6j — Oprava práv, pravidla rezervací a soukromí (POVINNÉ, na pořadí záleží)
+
+1. **Hned** spusťte v Supabase → SQL Editor
+   [`supabase/2026-12-22_1_prava_a_pravidla.sql`](./supabase/2026-12-22_1_prava_a_pravidla.sql).
+   Funguje i se starou verzí appky.
+2. Nasaďte novou verzi appky na Vercel. Bez skriptu 1 by ukazovala prázdný kalendář.
+3. Potom spusťte
+   [`supabase/2026-12-22_2_soukromi.sql`](./supabase/2026-12-22_2_soukromi.sql).
+   Před nasazením ne, stará verze by po něm ukazovala prázdný kalendář.
+
+Databáze pak sama odmítne rezervaci trvale obsazeného místa, místnosti mimo
+skupinu, v minulosti (admin smí) a delší než 24 hodin. U nové instalace stačí
+`schema.sql`, tyhle skripty jsou v něm už zahrnuté.
+
+---
 
 ## Krok 7 — Přidat lidem práva
 

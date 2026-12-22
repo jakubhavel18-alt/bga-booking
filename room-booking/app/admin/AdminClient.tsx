@@ -7,6 +7,7 @@ import { jsPDF } from "jspdf";
 import { createClient } from "@/lib/supabase/client";
 import Header from "@/app/components/Header";
 import { FLOORS } from "@/lib/floors";
+import { TIME_ZONE, addMonthsLocalStr, fmtTime, localToIso, todayLocalStr } from "@/lib/date";
 import type {
   Profile,
   Room,
@@ -97,7 +98,7 @@ async function buildQrCardCanvas(roomName: string, qrDataUrl: string): Promise<s
 }
 
 function currentMonth() {
-  return new Date().toISOString().slice(0, 7);
+  return todayLocalStr().slice(0, 7);
 }
 
 export default function AdminClient({
@@ -248,9 +249,8 @@ export default function AdminClient({
     async function loadMonth() {
       setHoursLoading(true);
       const supabase = createClient();
-      const start = new Date(`${hoursMonth}-01T00:00:00`).toISOString();
-      const [y, m] = hoursMonth.split("-").map(Number);
-      const end = new Date(y, m, 1).toISOString(); // m je 1-indexované -> 1. den následujícího měsíce
+      const start = localToIso(`${hoursMonth}-01`, "00:00");
+      const end = localToIso(addMonthsLocalStr(`${hoursMonth}-01`, 1), "00:00");
       const { data } = await supabase
         .from("bookings")
         .select("id, user_id, room_id, starts_at, ends_at, purpose")
@@ -1347,11 +1347,8 @@ export default function AdminClient({
                                 {userBookingsThisMonth.map((b) => (
                                   <li key={b.id}>
                                     <span className="mono">
-                                      {new Date(b.starts_at).toLocaleString("cs-CZ")}–
-                                      {new Date(b.ends_at).toLocaleTimeString("cs-CZ", {
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                      })}
+                                      {new Date(b.starts_at).toLocaleString("cs-CZ", { timeZone: TIME_ZONE })}–
+                                      {fmtTime(b.ends_at)}
                                     </span>{" "}
                                     · {roomName(b.room_id)}
                                     {b.purpose ? ` — ${b.purpose}` : ""}
@@ -1419,10 +1416,10 @@ export default function AdminClient({
                     )}
                   </td>
                   <td className="mono">
-                    {new Date(b.starts_at).toLocaleString("cs-CZ")}
+                    {new Date(b.starts_at).toLocaleString("cs-CZ", { timeZone: TIME_ZONE })}
                   </td>
                   <td className="mono">
-                    {new Date(b.ends_at).toLocaleString("cs-CZ")}
+                    {new Date(b.ends_at).toLocaleString("cs-CZ", { timeZone: TIME_ZONE })}
                   </td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     <button className="btn danger" onClick={() => deleteBooking(b.id)}>

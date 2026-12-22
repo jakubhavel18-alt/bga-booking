@@ -132,7 +132,7 @@ alter table public.rooms add column if not exists label_rotated boolean not null
 create or replace function public.current_role()
 returns user_role as $$
   select role from public.profiles where id = auth.uid();
-$$ language sql stable security definer;
+$$ language sql stable security definer set search_path = public;
 
 -- ---------- Row Level Security ----------
 alter table public.profiles enable row level security;
@@ -142,14 +142,11 @@ alter table public.room_groups enable row level security;
 alter table public.room_group_rooms enable row level security;
 alter table public.floorplan_labels enable row level security;
 
--- Profily: přihlášení vidí seznam všech lidí (kvůli "kdo rezervoval" a
--- Správě). Bez přihlášení je vidět jen jméno/e-mail u lidí, kteří mají
--- aspoň jednu rezervaci — ne úplný seznam všech založených účtů.
+-- Profily (e-maily, role, limity): každý jen svůj, admin všechny.
 drop policy if exists "profiles_select" on public.profiles;
 create policy "profiles_select" on public.profiles
   for select using (
-    auth.uid() is not null
-    or exists (select 1 from public.bookings b where b.user_id = profiles.id)
+    auth.uid() = id or public.current_role() = 'admin'
   );
 
 -- Místnosti: náhled (Půdorys) je veřejný, i bez přihlášení; spravovat smí jen admin.
@@ -162,10 +159,13 @@ create policy "rooms_admin_all" on public.rooms
   for all using (public.current_role() = 'admin')
   with check (public.current_role() = 'admin');
 
--- Rezervace: obsazenost je vidět veřejně, i bez přihlášení.
+-- Rezervace přímo z tabulky: vlastní, admin všechny. Obsazenost pro
+-- ostatní vrací funkce get_bookings bez jmen a účelu.
 drop policy if exists "bookings_select" on public.bookings;
 create policy "bookings_select" on public.bookings
-  for select using (true);
+  for select using (
+    auth.uid() = user_id or public.current_role() = 'admin'
+  );
 
 -- Vytvořit rezervaci může jen booker/admin, a jen sám za sebe
 drop policy if exists "bookings_insert" on public.bookings;
@@ -225,41 +225,147 @@ create policy "floorplan_labels_admin_all" on public.floorplan_labels
   for all using (public.current_role() = 'admin')
   with check (public.current_role() = 'admin');
 
+-- ---------- Pravidla rezervací, která dřív hlídala jen obrazovka ----------
+-- Platí pro každý zápis, i kdyby někdo appku obešel. Admin smí rezervovat
+-- zpětně a mimo skupiny místností; trvale obsazené místo nejde ani jemu.
+create or replace function public.check_booking_rules()
+returns trigger as $$
+declare
+  my_role user_role := public.current_role();
+  my_group uuid;
+  moved_room boolean := tg_op = 'INSERT' or new.room_id is distinct from old.room_id;
+  moved_start boolean := tg_op = 'INSERT' or new.starts_at is distinct from old.starts_at;
+  moved_end boolean := tg_op = 'INSERT' or new.ends_at is distinct from old.ends_at;
+begin
+  if (moved_start or moved_end) and new.ends_at - new.starts_at > interval '24 hours' then
+    raise exception 'Rezervace může trvat nejvýš 24 hodin.';
+  end if;
+
+  if moved_room and exists (
+    select 1 from public.rooms r
+    where r.id = new.room_id and nullif(trim(r.permanent_occupant), '') is not null
+  ) then
+    raise exception 'Tohle místo je trvale obsazené a nejde rezervovat.';
+  end if;
+
+  -- Bez přihlášeného uživatele jde o správu přímo v Supabase.
+  if auth.uid() is null or my_role = 'admin' then
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE' and old.ends_at <= now() and (moved_room or moved_start or moved_end) then
+    raise exception 'Proběhlou rezervaci už nejde měnit.';
+  end if;
+
+  -- 15 minut rezerva: schůzka, která právě začala.
+  if (moved_start and new.starts_at < now() - interval '15 minutes')
+     or (moved_end and new.ends_at <= now()) then
+    raise exception 'Do minulosti rezervovat nejde.';
+  end if;
+
+  if moved_room then
+    select room_group_id into my_group from public.profiles where id = auth.uid();
+    if my_group is not null and not exists (
+      select 1 from public.room_group_rooms g
+      where g.group_id = my_group and g.room_id = new.room_id
+    ) then
+      raise exception 'Tuhle místnost váš účet nemůže rezervovat.';
+    end if;
+  end if;
+
+  return new;
+end;
+$$ language plpgsql security definer set search_path = public;
+
+drop trigger if exists bookings_check_rules on public.bookings;
+create trigger bookings_check_rules
+  before insert or update on public.bookings
+  for each row execute function public.check_booking_rules();
+
+-- ---------- Obsazenost pro kalendář ----------
+-- Kdokoli vidí, kdy je místnost obsazená. Kdo a proč, vidí jen lidé s právem
+-- rezervovat a admin; účet "jen náhled" si může založit každý, proto ho
+-- bereme jako veřejnost. Vlastní rezervaci vidí každý celou.
+create or replace function public.get_bookings(range_start timestamptz, range_end timestamptz default null)
+returns table (
+  id uuid,
+  room_id uuid,
+  user_id uuid,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  purpose text,
+  recurrence_group_id uuid,
+  who text
+) as $$
+  select
+    b.id,
+    b.room_id,
+    case when v.can_manage then b.user_id end,
+    b.starts_at,
+    b.ends_at,
+    case when v.can_read then b.purpose end,
+    case when v.can_manage then b.recurrence_group_id end,
+    case when v.can_read then coalesce(nullif(trim(p.full_name), ''), split_part(p.email, '@', 1)) end
+  from public.bookings b
+  join public.profiles p on p.id = b.user_id
+  cross join (select auth.uid() as uid, public.current_role() as role) me
+  cross join lateral (
+    select
+      coalesce(b.user_id = me.uid or me.role = 'admin', false) as can_manage,
+      coalesce(b.user_id = me.uid or me.role in ('booker', 'admin'), false) as can_read
+  ) v
+  where b.ends_at > range_start
+    and (range_end is null or b.starts_at < range_end)
+  order by b.starts_at, b.id;
+$$ language sql stable security definer set search_path = public;
+
+revoke execute on function public.get_bookings(timestamptz, timestamptz) from public;
+grant execute on function public.get_bookings(timestamptz, timestamptz) to anon, authenticated;
+
 -- ---------- Funkce pro adminy: změna role uživatele ----------
 -- Volá se z appky (Admin sekce), sama si ověří, že volající je admin.
 create or replace function public.admin_set_role(target_user_id uuid, new_role user_role)
 returns void as $$
 begin
-  if public.current_role() <> 'admin' then
+  if public.current_role() is distinct from 'admin' then
     raise exception 'Pouze admin může měnit role.';
   end if;
   update public.profiles set role = new_role where id = target_user_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.admin_set_role(uuid, user_role) from public, anon;
+grant execute on function public.admin_set_role(uuid, user_role) to authenticated;
 
 -- Nastavení měsíčního limitu hodin (jen evidenční, appka kvůli němu
 -- nikdy nic neblokuje) — volá se ze Správy, sama ověří, že volající je admin.
 create or replace function public.admin_set_hours_limit(target_user_id uuid, new_limit numeric)
 returns void as $$
 begin
-  if public.current_role() <> 'admin' then
+  if public.current_role() is distinct from 'admin' then
     raise exception 'Pouze admin může měnit limit hodin.';
   end if;
   update public.profiles set monthly_hours_limit = new_limit where id = target_user_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.admin_set_hours_limit(uuid, numeric) from public, anon;
+grant execute on function public.admin_set_hours_limit(uuid, numeric) to authenticated;
 
 -- Nastavení skupiny místností uživateli — volá se ze Správy, sama ověří,
 -- že volající je admin.
 create or replace function public.admin_set_room_group(target_user_id uuid, new_group_id uuid)
 returns void as $$
 begin
-  if public.current_role() <> 'admin' then
+  if public.current_role() is distinct from 'admin' then
     raise exception 'Pouze admin může měnit skupinu místností.';
   end if;
   update public.profiles set room_group_id = new_group_id where id = target_user_id;
 end;
-$$ language plpgsql security definer;
+$$ language plpgsql security definer set search_path = public;
+
+revoke execute on function public.admin_set_room_group(uuid, uuid) from public, anon;
+grant execute on function public.admin_set_room_group(uuid, uuid) to authenticated;
 
 -- ============================================================
 -- Po spuštění tohoto souboru:
