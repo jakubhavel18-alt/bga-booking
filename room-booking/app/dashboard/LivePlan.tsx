@@ -19,6 +19,7 @@ export default function LivePlan({
   onFloor,
   statusOf,
   dimmed,
+  describe,
   focusId,
   onFocus,
   onPick,
@@ -32,6 +33,7 @@ export default function LivePlan({
   statusOf: (room: Room) => PlanStatus;
   // Místnosti, které neodpovídají výběru počtu lidí, ustoupí do pozadí.
   dimmed: (room: Room) => boolean;
+  describe: (room: Room) => string;
   focusId: string | null;
   onFocus: (roomId: string | null) => void;
   onPick: (room: Room) => void;
@@ -53,38 +55,31 @@ export default function LivePlan({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const all = mode === "3d" && whole;
+  const freeOn = (value: number) =>
+    rooms.filter((r) => r.floor === value && !dimmed(r) && statusOf(r) === "free").length;
 
   return (
-    <section className="lp" aria-label="Budova" ref={section}>
-      <div className="lv-seg lp-floors">
-        {mode === "3d" && (
-          <button type="button" aria-pressed={all} onClick={() => setWhole(true)}>
-            Budova
-          </button>
-        )}
-        {FLOORS.map((f) => {
-          const free = rooms.filter(
-            (r) => r.floor === f.value && !dimmed(r) && statusOf(r) === "free"
-          ).length;
-          return (
-            <button
-              key={f.value}
-              type="button"
-              aria-pressed={!all && floor === f.value}
-              onClick={() => {
-                setWhole(false);
-                onFloor(f.value);
-              }}
-            >
-              {f.label}
-              <span className={`lp-count ${free ? "" : "none"}`} title={`Volných: ${free}`}>
-                {free}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+    <section className={`lp ${mode === "3d" ? "solid" : ""}`} aria-label="Budova" ref={section}>
+      {mode === "plan" && (
+        <div className="lv-seg lp-floors">
+          {FLOORS.map((f) => {
+            const free = freeOn(f.value);
+            return (
+              <button
+                key={f.value}
+                type="button"
+                aria-pressed={floor === f.value}
+                onClick={() => onFloor(f.value)}
+              >
+                {f.label}
+                <span className={`lp-count ${free ? "" : "none"}`} title={`Volných: ${free}`}>
+                  {free}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {mode === "3d" ? (
         <div className="b3-frame">
           {seen && (
@@ -94,11 +89,13 @@ export default function LivePlan({
               at={at}
               statusOf={statusOf}
               dimmed={dimmed}
+              freeOn={freeOn}
+              describe={describe}
               focusId={focusId}
               onFocus={onFocus}
               onFloor={(f) => {
-                setWhole(false);
-                onFloor(f);
+                setWhole(f === null);
+                if (f !== null) onFloor(f);
               }}
               onPick={onPick}
               onFail={() => setMode("plan")}

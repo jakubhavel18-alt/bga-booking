@@ -585,12 +585,13 @@
 }
 
 /* ---------- 3D budova ---------- */
-.b3-frame {
-  height: min(560px, 68vh);
-  margin: 14px 0 12px;
-  border-radius: 14px;
+.lp.solid {
+  padding: 0;
   overflow: hidden;
-  background: #e9e7df;
+}
+.b3-frame {
+  height: min(600px, 74vh);
+  background: #e6e6e1;
 }
 .b3 {
   position: relative;
@@ -607,69 +608,141 @@
   /* Svisle se dál roluje stránkou, vodorovný tah otáčí budovou. */
   touch-action: pan-y;
 }
-.b3.turning canvas {
-  cursor: grabbing;
-}
 .b3.turning button {
   pointer-events: none;
 }
-.b3-floor,
-.b3-label {
+.b3.pointing canvas {
+  cursor: pointer;
+}
+.b3.turning canvas {
+  cursor: grabbing;
+}
+
+/* Popisky jsou jen písmo na modelu, žádné štítky. */
+.b3 {
+  --on: #15171c;
+  --on-soft: rgba(21, 23, 28, 0.62);
+  --halo: rgba(255, 255, 255, 0.75);
+}
+.b3.night {
+  --on: #ffffff;
+  --on-soft: rgba(255, 255, 255, 0.72);
+  --halo: rgba(20, 25, 40, 0.8);
+}
+.b3-rail button,
+.b3-label,
+.b3-back {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  background: none;
+  color: var(--on);
+  text-align: left;
+  white-space: nowrap;
+}
+.b3-rail strong,
+.b3-rail span,
+.b3-label strong,
+.b3-label span {
+  display: block;
+}
+.b3-rail button {
+  text-shadow: 0 0 6px var(--halo);
+  padding: 6px 12px 6px 20px;
+  transition: opacity 0.2s;
+}
+.b3-rail.stacked button {
+  opacity: 0.5;
+  transition: opacity 0.2s, transform 0.5s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.b3-rail.stacked button[aria-pressed="true"],
+.b3-rail.stacked button:hover {
+  opacity: 1;
+}
+.b3-rail button::before {
+  content: "";
   position: absolute;
   left: 0;
-  top: 0;
-  visibility: hidden;
-  border: 0;
-  white-space: nowrap;
-  font-weight: 600;
-  border-radius: 99px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  background: var(--on);
+  transform: scaleY(0);
+  transition: transform 0.25s var(--spring);
 }
-.b3-floor {
-  background: var(--ink);
-  color: #fff;
-  font-size: 12px;
-  padding: 6px 11px;
+.b3-rail button.on::before,
+.b3-rail button:hover::before,
+.b3-rail button[aria-pressed="true"]::before {
+  transform: scaleY(1);
+}
+.b3-rail strong {
+  font-size: 17px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.b3-rail span {
+  font-size: 13px;
+  color: var(--on-soft);
+}
+.b3-back {
+  top: 14px;
+  left: 20px;
+  min-height: 32px;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .b3-label {
-  background: rgba(255, 255, 255, 0.94);
-  color: var(--ink);
-  font-size: 12px;
-  padding: 5px 9px;
-  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.18);
+  visibility: hidden;
+  padding: 0 0 26px;
+  text-align: center;
+  text-shadow: 0 0 3px var(--halo), 0 0 8px var(--halo), 0 0 8px var(--halo);
 }
-.b3-label::before {
+.b3-label.high {
+  padding-bottom: 62px;
+}
+.b3-label::after {
   content: "";
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-  background: var(--busy);
+  position: absolute;
+  left: calc(50% + var(--pin, 0px));
+  bottom: 0;
+  width: 1px;
+  height: 22px;
+  background: var(--on);
 }
-.b3-label.space {
-  font-size: 11px;
-  padding: 2px 6px;
+.b3-label.high::after {
+  height: 58px;
 }
-.b3-label.space::before {
-  display: none;
+.b3-label strong {
+  font-size: 14px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
-.b3-label.free::before {
-  background: #1fae7c;
-}
-.b3-label.short::before {
-  background: #9ad3bd;
-}
-.b3-label.mine::before {
-  background: var(--red);
+.b3-label span {
+  font-size: 12px;
+  color: var(--on-soft);
 }
 .b3-label.dim {
-  opacity: 0.6;
+  opacity: 0.55;
 }
 .b3-label.focus {
-  background: var(--ink);
-  color: #fff;
   opacity: 1;
   z-index: 2;
+}
+.b3-label.space {
+  padding: 0;
+}
+.b3-label.space::after {
+  display: none;
+}
+.b3-label.space strong {
+  font-size: 11px;
+}
+.lp.solid .lp-foot {
+  padding: 10px 14px;
 }
 .lp-foot {
   display: flex;
@@ -908,9 +981,23 @@
   .lp-foot {
     flex-wrap: wrap;
   }
-  .b3-label {
+  .b3-rail button {
+    padding: 4px 8px 4px 12px;
+  }
+  .b3-rail strong {
+    font-size: 14px;
+  }
+  .b3-rail span {
     font-size: 11px;
-    padding: 4px 8px;
+  }
+  .b3-label strong {
+    font-size: 12px;
+  }
+  .b3-label span {
+    font-size: 11px;
+  }
+  .b3-back {
+    left: 12px;
   }
   .b3-label.space:not(.focus) {
     display: none;

@@ -540,6 +540,9 @@ export default function LiveView({
           onFloor={setFloor}
           statusOf={statusOf}
           dimmed={(r) => !isLocked(r) && !fitsSize(r, size)}
+          describe={(r) =>
+            isLocked(r) ? "Trvale obsazeno" : stateText(r, states.get(r.id) as RoomState)
+          }
           focusId={focusId}
           onFocus={setFocusId}
           onPick={(room) => {

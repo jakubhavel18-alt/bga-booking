@@ -25,6 +25,8 @@ export interface SceneState {
   floor: number | null;
   at: number;
   focusId: string | null;
+  // Patro, na které někdo ukazuje. Trochu se nadzvedne.
+  hoverFloor: number | null;
   status: Record<string, { status: SceneStatus; dim: boolean }>;
 }
 
@@ -35,23 +37,22 @@ export interface ScreenPoint {
 }
 
 const WALL = 13;
-const GAP = 78;
 const CENTER_X = 91.2;
 const CENTER_Z = -85.4;
-const ELEVATION = 0.62;
 const START_YAW = 0.62;
 const GROUND_SHADOW = 0.16;
 
 const COLORS: Record<SceneStatus, number> = {
-  free: 0x1fae7c,
-  short: 0x9ad3bd,
-  busy: 0x9a9da5,
+  free: 0x1fa577,
+  short: 0x8fcdb5,
+  busy: 0x8b8f99,
   mine: 0xe31e24,
   locked: 0xcfd0d2,
 };
-const DAY = new THREE.Color(0xe9e7df);
-const DUSK = new THREE.Color(0xe6cdb6);
-const NIGHT = new THREE.Color(0x2c3654);
+const FLOOR = new THREE.Color(0xeee6d8);
+const DAY = new THREE.Color(0xe6e6e1);
+const DUSK = new THREE.Color(0xe3d3c8);
+const NIGHT = new THREE.Color(0x222a40);
 
 const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -67,12 +68,15 @@ interface Floor {
   group: THREE.Group;
   fades: Fade[];
   y: number;
+  // Posun do strany z pohledu kamery.
+  side: number;
   opacity: number;
 }
 
 interface RoomNode {
   data: SceneRoom;
   pad: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  rim: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   people: THREE.Mesh | null;
   color: THREE.Color;
   glow: number;
@@ -179,7 +183,7 @@ export function createBuildingScene(
       fades.push({ material, base: params.opacity ?? 1 });
       return material;
     };
-    add(slabs, { color: 0xefece4 });
+    add(slabs, { color: FLOOR });
     add(solid, { color: 0xffffff });
     add(caps, { color: 0x16233d });
     const glassMaterial = add(
@@ -189,7 +193,7 @@ export function createBuildingScene(
     );
     if (glassMaterial) glasses.push({ material: glassMaterial, fade: fades[fades.length - 1] });
 
-    const floor: Floor = { group, fades, y: index * (WALL + 2), opacity: 1 };
+    const floor: Floor = { group, fades, y: index * (WALL + 2), side: 0, opacity: 1 };
     if (glassMaterial) glassMaterial.userData.floor = floor;
     return floor;
   });
@@ -216,10 +220,23 @@ export function createBuildingScene(
       material
     );
     pad.receiveShadow = true;
-    floor.group.add(pad);
-    floor.fades.push({ material, base: 1 });
+    // Obrys nese stav naplno, plocha je jen jemně zabarvená.
+    const [rx0, rx1, rz0, rz1] = [cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2];
+    const line = data.desk ? 0.7 : 1.2;
+    const rim = new THREE.Mesh(
+      mergeGeometries([
+        boxAt(rx0, rz0, rx1, rz0 + line, 0, 1.3),
+        boxAt(rx0, rz1 - line, rx1, rz1, 0, 1.3),
+        boxAt(rx0, rz0 + line, rx0 + line, rz1 - line, 0, 1.3),
+        boxAt(rx1 - line, rz0 + line, rx1, rz1 - line, 0, 1.3),
+      ]),
+      material.clone()
+    );
+    floor.group.add(pad, rim);
+    floor.fades.push({ material, base: 1 }, { material: rim.material, base: 1 });
 
     const wood: THREE.BufferGeometry[] = [];
+    const seats: THREE.BufferGeometry[] = [];
     const bodies: THREE.BufferGeometry[] = [];
     const person = (x: number, z: number) => {
       const body = new THREE.CapsuleGeometry(1.15, 2.2, 3, 10);
@@ -229,7 +246,7 @@ export function createBuildingScene(
       bodies.push(body, head);
     };
     const chair = (x: number, z: number) =>
-      wood.push(boxAt(x - 1.1, z - 1.1, x + 1.1, z + 1.1, 0.9, 2.4));
+      seats.push(boxAt(x - 1.1, z - 1.1, x + 1.1, z + 1.1, 0.9, 2.4));
 
     if (data.desk) {
       const long = Math.min(9, Math.max(w, d) * 0.7);
@@ -282,7 +299,8 @@ export function createBuildingScene(
       floor.fades.push({ material: m, base: 1 });
       return result;
     };
-    mesh(wood, { color: 0xffffff });
+    mesh(wood, { color: 0xd3ab82 });
+    mesh(seats, { color: 0xf7f5f0 });
     const people = bodies.length ? mesh(bodies, { color: 0x2b3245 }) : null;
 
     const hit = new THREE.Mesh(
@@ -292,7 +310,7 @@ export function createBuildingScene(
     hit.userData.id = data.id;
     floor.group.add(hit);
 
-    return { data, pad, people, color, glow: 0, presence: 0, hit, anchor: new THREE.Vector3(cx, 9, cz) };
+    return { data, pad, rim, people, color, glow: 0, presence: 0, hit, anchor: new THREE.Vector3(cx, 9, cz) };
   });
 
   // Podstavec, na který dopadá stín celé budovy.
@@ -302,15 +320,16 @@ export function createBuildingScene(
   ground.receiveShadow = true;
   world.add(ground);
 
-  let state: SceneState = { floor: null, at: Date.now(), focusId: null, status: {} };
+  let state: SceneState = { floor: null, at: Date.now(), focusId: null, hoverFloor: null, status: {} };
   let width = 1;
   let height = 1;
   let yaw = START_YAW;
   let turn = 0;
   let velocity = 0;
   let dragging = false;
-  let view = 175;
+  let view = 150;
   let lookY = 15;
+  let elevation = 0.62;
   let grounded = 1;
   let sunAngle = sunPosition(state.at);
   let settled = false;
@@ -318,10 +337,14 @@ export function createBuildingScene(
   let last = 0;
   let disposed = false;
 
+  // Na širokém plátně se patra rozestoupí i do strany, ať vyplní místo.
+  const spread = () => THREE.MathUtils.clamp((width / height - 1) / 0.55, 0, 1);
+  const gap = () => 66 - spread() * 14;
   const targetY = (i: number) => {
-    if (state.floor === null) return i * GAP;
-    if (i === state.floor) return i * GAP;
-    return i * GAP + (i > state.floor ? 70 : -40);
+    const y = i * gap();
+    if (state.floor === null) return y + (state.hoverFloor === i ? 5 : 0);
+    if (i === state.floor) return y;
+    return y + (i > state.floor ? 70 : -40);
   };
   const targetOpacity = (i: number) => (state.floor === null || i === state.floor ? 1 : 0);
 
@@ -338,7 +361,8 @@ export function createBuildingScene(
     floors.forEach((f, i) => {
       f.y = step(f.y, targetY(i), 0.05);
       f.opacity = step(f.opacity, targetOpacity(i), 0.005);
-      f.group.position.y = f.y;
+      f.side = step(f.side, state.floor === null ? (i - 1) * spread() * 72 : 0, 0.05);
+      f.group.position.set(Math.cos(yaw) * f.side, f.y, -Math.sin(yaw) * f.side);
       f.group.visible = f.opacity > 0.02;
       for (const { material, base } of f.fades) {
         const opacity = base * f.opacity;
@@ -364,10 +388,13 @@ export function createBuildingScene(
       } else n.color.copy(target);
       n.glow = step(n.glow, focused ? 1 : 0, 0.005);
       n.presence = step(n.presence, s.status === "busy" || s.status === "mine" ? 1 : 0, 0.005);
-      n.pad.material.color.copy(n.color);
+      n.rim.material.color.copy(n.color);
+      n.rim.material.emissive.copy(n.color);
+      n.rim.material.emissiveIntensity = (s.dim ? 0.1 : 0.35) + n.glow * 0.4;
+      n.pad.material.color.copy(n.color).lerp(FLOOR, 0.36 - n.glow * 0.3);
       n.pad.material.emissive.copy(n.color);
-      n.pad.material.emissiveIntensity = (s.dim ? 0.1 : 0.32) + n.glow * 0.5;
-      n.pad.scale.y = 1 + n.glow * 2.2;
+      n.pad.material.emissiveIntensity = (s.dim ? 0.05 : 0.16) + n.glow * 0.35;
+      n.rim.scale.y = 1 + n.glow * 1.6;
       if (n.people) {
         n.people.visible = n.presence > 0.02;
         n.people.scale.y = Math.max(0.01, n.presence);
@@ -384,7 +411,7 @@ export function createBuildingScene(
       altitude: step(sunAngle.altitude, want.altitude, 0.002),
       azimuth: step(sunAngle.azimuth, want.azimuth, 0.002),
     };
-    const day = THREE.MathUtils.smoothstep(sunAngle.altitude, -0.14, 0.1);
+    const day = THREE.MathUtils.smoothstep(sunAngle.altitude, -0.2, 0.02);
     // I nízké zimní slunce svítí shora aspoň trochu, jinak by byl model ve stínu.
     const low = Math.max(0.5, sunAngle.altitude);
     const flat = Math.cos(low);
@@ -394,11 +421,11 @@ export function createBuildingScene(
       -Math.cos(sunAngle.azimuth) * flat * 420
     );
     sun.target.position.set(0, 70, 0);
-    sun.intensity = 0.5 + day * 1.7;
+    sun.intensity = 0.5 + day * 1.45;
     sun.color.set(0xffc58f).lerp(new THREE.Color(0xffffff), THREE.MathUtils.smoothstep(sunAngle.altitude, 0.05, 0.5));
     sky.intensity = 1.5 + day * 0.9;
     sky.color.set(0xa9b8e6).lerp(new THREE.Color(0xffffff), day);
-    background.copy(NIGHT).lerp(DUSK, THREE.MathUtils.smoothstep(sunAngle.altitude, -0.12, 0.05));
+    background.copy(NIGHT).lerp(DUSK, THREE.MathUtils.smoothstep(sunAngle.altitude, -0.2, -0.1));
     background.lerp(DAY, THREE.MathUtils.smoothstep(sunAngle.altitude, 0.05, 0.3));
     // Po setmění se v oknech rozsvítí.
     for (const g of glasses) {
@@ -424,10 +451,14 @@ export function createBuildingScene(
 
     const aspect = width / height;
     const whole = state.floor === null;
-    // Polovina výšky záběru: musí se vejít do výšky i do šířky.
-    const wide = 134 / aspect;
-    view = step(view, whole ? Math.max(163, wide) : Math.max(88, wide), 0.1);
-    lookY = step(lookY, whole ? GAP + 6 : (state.floor as number) * GAP + 4, 0.05);
+    // Polovina výšky záběru: musí se vejít do výšky i do šířky. Samotné patro
+    // je vidět víc shora, ať vyplní plátno a jde číst jako půdorys.
+    const s = spread();
+    const tall = whole ? 92 + gap() * 0.814 : 104;
+    const wide = (whole ? 128 + s * 72 : 128) / aspect;
+    view = step(view, Math.max(tall, wide), 0.1);
+    lookY = step(lookY, (whole ? gap() : (state.floor as number) * gap()) + 5, 0.05);
+    elevation = step(elevation, whole ? 0.62 : 0.86, 0.001);
     return moving;
   }
 
@@ -446,15 +477,17 @@ export function createBuildingScene(
     last = moving || dragging ? now : 0;
 
     const aspect = width / height;
-    camera.left = -view * aspect;
-    camera.right = view * aspect;
+    // Vlevo zůstává místo na seznam pater.
+    const room = view * aspect * 0.07;
+    camera.left = -view * aspect - room;
+    camera.right = view * aspect - room;
     camera.top = view;
     camera.bottom = -view;
     camera.updateProjectionMatrix();
     camera.position.set(
-      Math.sin(yaw) * Math.cos(ELEVATION) * 700,
-      Math.sin(ELEVATION) * 700 + lookY,
-      Math.cos(yaw) * Math.cos(ELEVATION) * 700
+      Math.sin(yaw) * Math.cos(elevation) * 700,
+      Math.sin(elevation) * 700 + lookY,
+      Math.cos(yaw) * Math.cos(elevation) * 700
     );
     camera.lookAt(0, lookY, 0);
     camera.updateMatrixWorld();
@@ -465,13 +498,12 @@ export function createBuildingScene(
         if (!n) return { x: 0, y: 0, visible: false };
         const f = floors[n.data.floor];
         probe.copy(n.anchor);
-        probe.y += f.y;
+        probe.add(f.group.position);
         return toScreen(probe, f.opacity > 0.6);
       },
       (i) => {
-        // Štítek patra visí u levého rohu desky v aktuálním natočení.
-        const side = 116;
-        probe.set(-Math.cos(yaw) * side, floors[i].y, Math.sin(yaw) * side);
+        // Kousek pod rohem patra, kde je vlevo volné místo.
+        probe.set(0, floors[i].y - 32, 0);
         return toScreen(probe, floors[i].opacity > 0.6);
       }
     );
@@ -505,10 +537,19 @@ export function createBuildingScene(
       last = 0;
       invalidate();
     },
-    pick(x: number, y: number): string | null {
+    // Místnost pod kurzorem, jinak aspoň patro. Zeď před místností nevadí,
+    // ale skrz horní patro se do spodního nekliká.
+    pick(x: number, y: number): { room: string | null; floor: number | null } {
       ray.setFromCamera(new THREE.Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), camera);
-      const targets = nodes.filter((n) => floors[n.data.floor].opacity > 0.6).map((n) => n.hit);
-      return ray.intersectObjects(targets, false)[0]?.object.userData.id ?? null;
+      const seen = floors.filter((f) => f.opacity > 0.6).map((f) => f.group);
+      const hits = ray.intersectObjects(seen, true);
+      if (!hits.length) return { room: null, floor: null };
+      const group = hits[0].object.parent;
+      const inRoom = hits.find((h) => h.object.parent === group && h.object.userData.id);
+      return {
+        room: inRoom?.object.userData.id ?? null,
+        floor: floors.findIndex((f) => f.group === group),
+      };
     },
     dispose() {
       disposed = true;
