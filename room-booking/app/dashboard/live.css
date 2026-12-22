@@ -584,6 +584,105 @@
   background: var(--red);
 }
 
+/* ---------- 3D budova ---------- */
+.b3-frame {
+  height: min(560px, 68vh);
+  margin: 14px 0 12px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #e9e7df;
+}
+.b3 {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  animation: lv-fade 0.4s;
+}
+.b3 canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  /* Svisle se dál roluje stránkou, vodorovný tah otáčí budovou. */
+  touch-action: pan-y;
+}
+.b3.turning canvas {
+  cursor: grabbing;
+}
+.b3.turning button {
+  pointer-events: none;
+}
+.b3-floor,
+.b3-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  border: 0;
+  white-space: nowrap;
+  font-weight: 600;
+  border-radius: 99px;
+}
+.b3-floor {
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+  padding: 6px 11px;
+}
+.b3-label {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font-size: 12px;
+  padding: 5px 9px;
+  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.18);
+}
+.b3-label::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--busy);
+}
+.b3-label.space {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.b3-label.space::before {
+  display: none;
+}
+.b3-label.free::before {
+  background: #1fae7c;
+}
+.b3-label.short::before {
+  background: #9ad3bd;
+}
+.b3-label.mine::before {
+  background: var(--red);
+}
+.b3-label.dim {
+  opacity: 0.6;
+}
+.b3-label.focus {
+  background: var(--ink);
+  color: #fff;
+  opacity: 1;
+  z-index: 2;
+}
+.lp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lp-mode button {
+  min-height: 32px;
+  font-size: 13px;
+  padding: 0 12px;
+}
+
 /* ---------- Vstupenka ---------- */
 .ticket-overlay {
   position: fixed;
@@ -803,6 +902,27 @@
   }
 }
 @media (max-width: 720px) {
+  .b3-frame {
+    height: 400px;
+  }
+  .lp-foot {
+    flex-wrap: wrap;
+  }
+  .b3-label {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+  .b3-label.space:not(.focus) {
+    display: none;
+  }
+  .lp-floors button {
+    padding: 0 4px;
+    font-size: 13px;
+  }
+  .lp-count {
+    margin-left: 3px;
+    min-width: 18px;
+  }
   .dash-bar,
   .lv {
     padding-left: 16px;

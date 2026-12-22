@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import LivePlan, { type PlanStatus } from "./LivePlan";
+import LivePlan from "./LivePlan";
+import type { PlanStatus } from "./plan-shared";
 import {
   SMALL_MAX,
   byCapacity,
@@ -535,6 +536,7 @@ export default function LiveView({
           rooms={rooms}
           labels={labels}
           floor={floor}
+          at={start}
           onFloor={setFloor}
           statusOf={statusOf}
           dimmed={(r) => !isLocked(r) && !fitsSize(r, size)}
