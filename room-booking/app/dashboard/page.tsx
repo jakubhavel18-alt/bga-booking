@@ -36,7 +36,8 @@ export default async function DashboardPage({
     .order("created_at");
 
   // Rezervace od včerejška dál stačí (minulé si appka po straně odfiltruje)
-  const since = new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString();
+  const now = Date.now();
+  const since = new Date(now - 1000 * 60 * 60 * 24).toISOString();
   const bookings = await fetchBookings(supabase, since);
 
   // Skupina místností: má-li člověk (ne admin) přiřazenou skupinu, appka
@@ -70,6 +71,7 @@ export default async function DashboardPage({
       initialSelectedRoomId={initialSelectedRoomId}
       restrictedRoomIds={restrictedRoomIds}
       initialLabels={labels ?? []}
+      initialNow={now}
     />
   );
 }

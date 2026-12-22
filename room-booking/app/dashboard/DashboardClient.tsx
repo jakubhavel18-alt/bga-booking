@@ -4,6 +4,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createClient } from "@/lib/supabase/client";
 import Header from "@/app/components/Header";
 import DayOverview from "./DayOverview";
+import LiveView from "./LiveView";
+import Ticket, { type TicketData } from "./Ticket";
+import "./live.css";
 import type { Profile, Room, Booking, FloorplanLabel } from "@/lib/types";
 import {
   addDaysLocalStr,
@@ -16,7 +19,6 @@ import {
   todayLocalStr,
 } from "@/lib/date";
 import { bookingErrorText, fetchBookings, isConflict } from "@/lib/bookings";
-import { FLOORS } from "@/lib/floors";
 
 // Zaokrouhlí čas nahoru na nejbližších 5 minut — pro "rezervovat od teď".
 function roundedTime(date: Date) {
@@ -49,11 +51,6 @@ const REFRESH_MS = 60_000;
 // stovky rezervací najednou.
 const MAX_OCCURRENCES = 60;
 
-function roomCode(rooms: Room[], room: Room) {
-  const idx = rooms.findIndex((r) => r.id === room.id);
-  return `R-${String(idx + 1).padStart(2, "0")}`;
-}
-
 export default function DashboardClient({
   profile,
   initialRooms,
@@ -61,6 +58,7 @@ export default function DashboardClient({
   initialSelectedRoomId = null,
   restrictedRoomIds = null,
   initialLabels = [],
+  initialNow,
 }: {
   profile: Profile | null;
   initialRooms: Room[];
@@ -71,7 +69,10 @@ export default function DashboardClient({
   // + Velký sál, bez ostatního coworku).
   restrictedRoomIds?: string[] | null;
   initialLabels?: FloorplanLabel[];
+  initialNow: number;
 }) {
+  const [tab, setTab] = useState<"live" | "calendar">("live");
+  const [ticket, setTicket] = useState<TicketData | null>(null);
   const [rooms, setRooms] = useState(initialRooms);
   const [bookings, setBookings] = useState(initialBookings);
   const [labels, setLabels] = useState(initialLabels);
@@ -116,14 +117,14 @@ export default function DashboardClient({
   // uzamkneme scroll stránky pod ním — jinak se na mobilu snadno rozjede
   // "dvojitý" scroll (panel + stránka pod ním) a celé to nepříjemně poskakuje.
   useEffect(() => {
-    if (selectedRoomId || showMyBookings) {
+    if (selectedRoomId || showMyBookings || ticket) {
       const prevOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       return () => {
         document.body.style.overflow = prevOverflow;
       };
     }
-  }, [selectedRoomId, showMyBookings]);
+  }, [selectedRoomId, showMyBookings, ticket]);
 
   const canBook = profile?.role === "booker" || profile?.role === "admin";
   const now = Date.now();
@@ -175,31 +176,7 @@ export default function DashboardClient({
     [visibleRooms, overviewShowMeetingRooms, overviewShowSpaces]
   );
 
-  const meetingRooms = visibleRooms.filter((r) => r.type === "meeting_room");
-  const spaceRooms = visibleRooms.filter((r) => r.type !== "meeting_room");
-
   const selectedRoom = visibleRooms.find((r) => r.id === selectedRoomId) ?? null;
-
-  // Patro, které se zrovna ukazuje na půdorysu — výchozí je první patro,
-  // na kterém pro tohohle uživatele vůbec nějaká místnost je.
-  const [selectedFloor, setSelectedFloor] = useState<number>(() => {
-    const firstWithRoom = FLOORS.find((f) => rooms.some((r) => r.floor === f.value));
-    return (firstWithRoom ?? FLOORS[0]).value;
-  });
-  const [floorplanExpanded, setFloorplanExpanded] = useState(false);
-  // Stejný "uzamkni scroll pod tím" trik jako u panelu místnosti/Mých
-  // rezervací — zvětšený půdorys je taky přes celou obrazovku na mobilu.
-  useEffect(() => {
-    if (!floorplanExpanded) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [floorplanExpanded]);
-  const floorRooms = visibleRooms.filter((r) => r.floor === selectedFloor);
-  const floorLabels = labels.filter((l) => l.floor === selectedFloor);
-  const currentFloorInfo = FLOORS.find((f) => f.value === selectedFloor) ?? FLOORS[0];
 
   const roomBookings = useMemo(() => {
     if (!selectedRoomId) return [];
@@ -219,82 +196,6 @@ export default function DashboardClient({
       .filter((b) => new Date(b.ends_at).getTime() > now)
       .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
   }, [bookings, profile, now]);
-
-  function isOccupiedNow(roomId: string) {
-    return bookings.some(
-      (b) =>
-        b.room_id === roomId &&
-        new Date(b.starts_at).getTime() <= now &&
-        new Date(b.ends_at).getTime() > now
-    );
-  }
-
-  // 🔒 = trvale obsazené (fixní místo, mimo kalendář), 🔶 = teď obsazené
-  // běžnou rezervací, 🟢 = volné.
-  function occupancyEmoji(room: Room) {
-    if (room.permanent_occupant) return "🔒";
-    return isOccupiedNow(room.id) ? "🔶" : "🟢";
-  }
-
-  // Sdílené vykreslení půdorysu (reálný obrázek patra + místnosti + volné
-  // popisky) — používá se jak v normální velikosti na stránce, tak
-  // zvětšené přes celou obrazovku (hlavně pro telefon, kde je normální
-  // náhled na čtení moc malý).
-  function renderFloorplanContent() {
-    return (
-      <>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          key={currentFloorInfo.value}
-          src={currentFloorInfo.svg}
-          alt={`Půdorys — ${currentFloorInfo.label}`}
-          className="floorplan-bg"
-          draggable={false}
-        />
-        {floorRooms.map((room) => {
-          const permanent = !!room.permanent_occupant;
-          const occupied = permanent || isOccupiedNow(room.id);
-          return (
-            <button
-              key={room.id}
-              className={`room-box ${room.type} ${occupied ? "occupied" : ""} ${
-                room.pos_w && room.pos_h ? "sized" : ""
-              } ${permanent ? "locked" : ""} ${room.label_rotated ? "rotated" : ""}`}
-              style={{
-                left: `${room.pos_x}%`,
-                top: `${room.pos_y}%`,
-                width: room.pos_w ? `${room.pos_w}%` : undefined,
-                height: room.pos_h ? `${room.pos_h}%` : undefined,
-              }}
-              title={permanent ? `Trvale obsazeno – ${room.permanent_occupant}` : undefined}
-              onClick={() => {
-                setFloorplanExpanded(false);
-                setSelectedRoomId(room.id);
-              }}
-            >
-              <span className="room-box-inner">
-                <span className="code">{roomCode(rooms, room)}</span>
-                <span className="name">
-                  <span className={`status-dot ${permanent ? "locked" : occupied ? "busy" : "free"}`} />
-                  {permanent ? "🔒 " : ""}
-                  {room.name}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-        {floorLabels.map((label) => (
-          <span
-            key={label.id}
-            className="floorplan-label"
-            style={{ left: `${label.pos_x}%`, top: `${label.pos_y}%` }}
-          >
-            {label.text}
-          </span>
-        ))}
-      </>
-    );
-  }
 
   // Zvyšuje se při každém úspěšném refresh() — Denní/Týdenní přehled na
   // to má vlastní efekt, ať se i on přenačte, když se rezervace založí,
@@ -345,6 +246,55 @@ export default function DashboardClient({
     setStart(startTime);
     setEnd(endTime);
   }
+
+  // Rezervace jedním klepnutím z karty místnosti. Vrací text chyby, nebo null.
+  async function quickBook(room: Room, startMs: number, endMs: number): Promise<string | null> {
+    if (!profile) return "Nejdřív se prosím přihlaste.";
+    const { data, error } = await createClient()
+      .from("bookings")
+      .insert({
+        room_id: room.id,
+        user_id: profile.id,
+        starts_at: new Date(startMs).toISOString(),
+        ends_at: new Date(endMs).toISOString(),
+        purpose: null,
+        recurrence_group_id: null,
+      })
+      .select("id")
+      .single();
+    if (error) {
+      await refresh();
+      return bookingErrorText(
+        error,
+        "Někdo byl rychlejší, místnost je už obsazená.",
+        "Rezervaci se nepodařilo uložit. Zkuste to znovu."
+      );
+    }
+    setTicket({ id: data.id, room, start: startMs, end: endMs });
+    await refresh();
+    return null;
+  }
+
+  async function undoTicket(): Promise<boolean> {
+    if (!ticket) return true;
+    const { error } = await createClient().from("bookings").delete().eq("id", ticket.id);
+    if (error) return false;
+    setTicket(null);
+    await refresh();
+    return true;
+  }
+
+  // Escape zavře to, co je zrovna navrchu.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (ticket) setTicket(null);
+      else if (selectedRoomId) setSelectedRoomId(null);
+      else if (showMyBookings) setShowMyBookings(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ticket, selectedRoomId, showMyBookings]);
 
   async function handleBook(e: FormEvent) {
     e.preventDefault();
@@ -409,16 +359,21 @@ export default function DashboardClient({
     let successCount = 0;
     const conflictDates: string[] = [];
     let otherError: string | null = null;
+    let createdId: string | null = null;
 
     for (const d of occurrenceDates) {
-      const { error } = await supabase.from("bookings").insert({
-        room_id: selectedRoomId,
-        user_id: profile.id,
-        starts_at: localToIso(d, start),
-        ends_at: localToIso(d, end),
-        purpose: purpose || null,
-        recurrence_group_id: groupId,
-      });
+      const { data, error } = await supabase
+        .from("bookings")
+        .insert({
+          room_id: selectedRoomId,
+          user_id: profile.id,
+          starts_at: localToIso(d, start),
+          ends_at: localToIso(d, end),
+          purpose: purpose || null,
+          recurrence_group_id: groupId,
+        })
+        .select("id")
+        .single();
       if (error) {
         if (isConflict(error)) {
           conflictDates.push(d);
@@ -427,6 +382,7 @@ export default function DashboardClient({
         }
       } else {
         successCount++;
+        createdId = data.id;
       }
     }
     setSubmitting(false);
@@ -440,9 +396,15 @@ export default function DashboardClient({
         setFormError(otherError);
         return;
       }
-      setFormNotice(
-        `Rezervováno: ${selectedRoom?.name ?? "místnost"}, ${fmtDay(localToIso(date, start))}, ${start}–${end}.`
-      );
+      if (createdId && selectedRoom) {
+        setSelectedRoomId(null);
+        setTicket({
+          id: createdId,
+          room: selectedRoom,
+          start: Date.parse(localToIso(date, start)),
+          end: Date.parse(localToIso(date, end)),
+        });
+      }
     } else if (successCount === 0) {
       setFormError(
         otherError ??
@@ -623,92 +585,36 @@ export default function DashboardClient({
     <>
       <Header profile={profile} />
 
-      {profile && (
-        <div className="my-bookings-bar">
-          <button className="btn my-bookings-btn" onClick={() => setShowMyBookings(true)}>
-            Moje rezervace{myBookings.length > 0 ? ` (${myBookings.length})` : ""}
+      <div className="dash-bar">
+        <div className="lv-seg dash-tabs" role="group" aria-label="Zobrazení">
+          <button type="button" aria-pressed={tab === "live"} onClick={() => setTab("live")}>
+            Místnosti
+          </button>
+          <button type="button" aria-pressed={tab === "calendar"} onClick={() => setTab("calendar")}>
+            Kalendář
           </button>
         </div>
-      )}
-
-      <div className="floorplan-wrap">
-        <div className="floorplan-toolbar">
-          <div className="floor-tabs">
-            {FLOORS.map((f) => (
-              <button
-                key={f.value}
-                type="button"
-                className={`btn floor-tab ${selectedFloor === f.value ? "active" : ""}`}
-                onClick={() => setSelectedFloor(f.value)}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="btn floorplan-expand-btn"
-            onClick={() => setFloorplanExpanded(true)}
-            aria-label="Zobrazit půdorys na celou obrazovku"
-          >
-            ⤢ Zobrazit půdorys
+        {profile && (
+          <button type="button" className="lv-btn" onClick={() => setShowMyBookings(true)}>
+            Moje rezervace
+            {myBookings.length > 0 && <span className="dash-count">{myBookings.length}</span>}
           </button>
-        </div>
-
-        <div className="floorplan has-bg" style={{ aspectRatio: currentFloorInfo.aspect }}>
-          {renderFloorplanContent()}
-          {floorRooms.length === 0 && (
-            <p className="floorplan-empty-hint">
-              Na tomhle patře zatím nejsou žádné místnosti k rezervaci.
-            </p>
-          )}
-        </div>
-
-        <div className="room-list-mobile">
-          <div className="room-list">
-            {meetingRooms.map((room) => (
-              <button
-                key={room.id}
-                className="room-list-card"
-                onClick={() => setSelectedRoomId(room.id)}
-              >
-                <span className="code">{roomCode(rooms, room)} · zasedačka</span>
-                <div className="name">
-                  {occupancyEmoji(room)} {room.name}
-                </div>
-              </button>
-            ))}
-            {visibleRooms.length === 0 && (
-              <p style={{ color: "#55617a", fontSize: 14 }}>
-                {rooms.length === 0
-                  ? "Zatím tu nejsou žádné místnosti. Admin je může přidat v sekci Správa."
-                  : "Pro váš účet zatím nejsou přiřazené žádné místnosti — ozvěte se správci."}
-              </p>
-            )}
-          </div>
-
-          {spaceRooms.length > 0 && (
-            <details className="room-spaces">
-              <summary>Stoly ({spaceRooms.length})</summary>
-              <div className="room-list">
-                {spaceRooms.map((room) => (
-                  <button
-                    key={room.id}
-                    className="room-list-card"
-                    onClick={() => setSelectedRoomId(room.id)}
-                  >
-                    <span className="code">{roomCode(rooms, room)} · stůl</span>
-                    <div className="name">
-                      {occupancyEmoji(room)} {room.name}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </details>
-          )}
-        </div>
+        )}
       </div>
 
+      {tab === "live" ? (
+        <LiveView
+          rooms={visibleRooms}
+          labels={labels}
+          bookings={bookings}
+          initialNow={initialNow}
+          currentUserId={profile?.id ?? null}
+          canBook={canBook}
+          onQuickBook={quickBook}
+          onOpenRoom={(room, d, from, to) => handleCreateFromOverview(room.id, d, from, to)}
+        />
+      ) : (
+        <div className="dash-calendar">
       <div className="overview-user-filter">
         <span>Zobrazit v přehledu:</span>
         <label>
@@ -738,6 +644,8 @@ export default function DashboardClient({
         onBookingsChanged={refresh}
         refreshKey={bookingsVersion}
       />
+        </div>
+      )}
 
       {selectedRoom && (
         <div className="panel-overlay" onClick={() => setSelectedRoomId(null)}>
@@ -912,43 +820,8 @@ export default function DashboardClient({
         </div>
       )}
 
-      {floorplanExpanded && (
-        <div className="panel-overlay floorplan-modal-overlay" onClick={() => setFloorplanExpanded(false)}>
-          <div className="floorplan-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="floorplan-modal-head">
-              <div className="floor-tabs">
-                {FLOORS.map((f) => (
-                  <button
-                    key={f.value}
-                    type="button"
-                    className={`btn floor-tab ${selectedFloor === f.value ? "active" : ""}`}
-                    onClick={() => setSelectedFloor(f.value)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                className="panel-close"
-                onClick={() => setFloorplanExpanded(false)}
-                aria-label="Zavřít"
-              >
-                ×
-              </button>
-            </div>
-            <div className="floorplan-modal-scroll">
-              <div
-                className="floorplan has-bg floorplan-modal-canvas"
-                style={{ aspectRatio: currentFloorInfo.aspect }}
-              >
-                {renderFloorplanContent()}
-              </div>
-            </div>
-            <p className="floorplan-modal-hint">
-              Pro přiblížení použijte gesto přiblížení prsty (pinch-to-zoom).
-            </p>
-          </div>
-        </div>
+      {ticket && (
+        <Ticket ticket={ticket} onClose={() => setTicket(null)} onUndo={undoTicket} />
       )}
     </>
   );

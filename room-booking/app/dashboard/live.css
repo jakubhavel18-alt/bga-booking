@@ -1,0 +1,938 @@
+/* Hlavní obrazovka. Červená patří jen vlastním rezervacím a hlavní akci,
+   volné je zelené, obsazené šedé. Pohyb vždy ukazuje změnu, nezdobí. */
+.dash-bar,
+.lv,
+.dash-calendar,
+.lv-btn,
+.ticket-overlay {
+  --ink: #15171c;
+  --muted: #62666f;
+  --line: #e2e2de;
+  --card: #ffffff;
+  --soft: #ecece8;
+  --busy: #b9bbc0;
+  --free: #14805e;
+  --free-bg: #d9f0e6;
+  --red: #e31e24;
+  --spring: cubic-bezier(0.2, 1.15, 0.4, 1);
+}
+
+.dash-bar,
+.lv {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 24px;
+  color: var(--ink);
+}
+
+.dash-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 20px;
+}
+
+.dash-bar .lv-btn {
+  white-space: nowrap;
+}
+
+.dash-count {
+  background: var(--red);
+  color: #fff;
+  border-radius: 99px;
+  font-size: 12px;
+  line-height: 20px;
+  min-width: 20px;
+  padding: 0 6px;
+  text-align: center;
+}
+
+/* ---------- Ovládací prvky ---------- */
+.lv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.lv-btn:hover {
+  border-color: var(--ink);
+}
+.lv-btn:active {
+  transform: scale(0.97);
+}
+.lv-btn:disabled {
+  opacity: 0.6;
+}
+.lv-btn.red {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+.lv-btn.red:hover {
+  background: #c4161b;
+}
+.lv-btn.dark {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.lv-btn.quiet {
+  background: none;
+  border-color: transparent;
+  color: var(--muted);
+}
+.lv-btn.quiet:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.lv-btn.wide {
+  width: 100%;
+  grid-column: 1 / -1;
+}
+
+.lv-seg {
+  display: inline-flex;
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 4px;
+  gap: 2px;
+}
+.lv-seg button,
+.lv-seg select {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s, box-shadow 0.2s;
+}
+.lv-seg button:hover,
+.lv-seg select:hover {
+  color: var(--ink);
+}
+.lv-seg button[aria-pressed="true"],
+.lv-seg select.on {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(21, 23, 28, 0.14);
+}
+
+/* ---------- Nadpis a volby ---------- */
+.lv-hero {
+  padding: 28px 0 24px;
+}
+.lv-hero h2 {
+  font-size: clamp(30px, 5vw, 56px);
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  margin: 0 0 24px;
+  text-wrap: balance;
+}
+.lv-n {
+  display: inline-block;
+  color: var(--free);
+  animation: lv-roll 0.35s var(--spring);
+}
+.lv-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.lv-when {
+  margin-top: 20px;
+  animation: lv-in 0.3s ease-out;
+}
+.lv-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lv-days button,
+.lv-days input {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  padding: 0 16px;
+}
+.lv-days button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+.lv-slider {
+  position: relative;
+  margin: 44px 14px 0;
+}
+.lv-slider output {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: #fff;
+  border-radius: 10px;
+  padding: 4px 10px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.lv-slider input {
+  display: block;
+  width: calc(100% + 28px);
+  margin: 0 -14px;
+  height: 36px;
+  background: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: grab;
+}
+.lv-slider input:active {
+  cursor: grabbing;
+}
+.lv-slider input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: #d5d5d0;
+}
+.lv-slider input::-moz-range-track {
+  height: 6px;
+  border-radius: 6px;
+  background: #d5d5d0;
+}
+.lv-slider input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -11px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 4px solid #fff;
+  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.3);
+}
+.lv-slider input::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--red);
+  border: 4px solid #fff;
+  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.3);
+}
+.lv-ticks {
+  position: relative;
+  height: 18px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.lv-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+/* ---------- Karty místností ---------- */
+.lv-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  padding-bottom: 48px;
+}
+.lv-list {
+  position: relative;
+  display: grid;
+  gap: 12px;
+}
+.lv-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 18px 20px;
+  transition: border-color 0.2s, opacity 0.3s, box-shadow 0.2s;
+}
+.lv-card.focus {
+  border-color: var(--ink);
+  box-shadow: 0 8px 28px rgba(21, 23, 28, 0.09);
+}
+.lv-card.mine {
+  border-color: var(--red);
+}
+.lv-card.busy {
+  background: transparent;
+}
+.lv-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.lv-card h3 {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+  margin: 0;
+}
+.lv-card-head span {
+  font-size: 13px;
+  color: var(--muted);
+  text-align: right;
+  flex: none;
+}
+.lv-state {
+  margin: 4px 0 12px;
+  font-size: 15px;
+  color: var(--muted);
+}
+.lv-card.free .lv-state {
+  color: var(--free);
+  font-weight: 600;
+}
+.lv-card.mine .lv-state {
+  color: #b8151a;
+  font-weight: 600;
+}
+
+.lv-day {
+  position: relative;
+  height: 14px;
+  border-radius: 7px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.lv-day i,
+.lv-day b {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+}
+.lv-day i {
+  background: var(--busy);
+  transform-origin: left;
+  animation: lv-grow 0.5s var(--spring);
+}
+.lv-day i.mine {
+  background: var(--red);
+}
+.lv-day b {
+  border: 2px solid var(--ink);
+  transition: left 0.15s linear, width 0.3s ease;
+}
+
+.lv-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.lv-card.busy .lv-card-actions,
+.lv-card.mine .lv-card-actions {
+  margin-left: -16px;
+  margin-bottom: -8px;
+  margin-top: 6px;
+}
+.lv-error {
+  color: #b8151a;
+  font-size: 14px;
+  margin: 10px 0 0;
+}
+.lv-note {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 4px 0;
+}
+
+.lv-desk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+.lv-desk-grid button {
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: var(--soft);
+  color: var(--muted);
+  transition: transform 0.15s, border-color 0.15s;
+}
+.lv-desk-grid button.free {
+  background: var(--free-bg);
+  color: #0d5a42;
+}
+.lv-desk-grid button.mine {
+  background: var(--red);
+  color: #fff;
+}
+.lv-desk-grid button:hover,
+.lv-desk-grid button.focus {
+  border-color: currentColor;
+}
+.lv-desk-grid button:active {
+  transform: scale(0.97);
+}
+.lv-desk-grid strong,
+.lv-desk-grid span {
+  display: block;
+}
+.lv-desk-grid strong {
+  font-size: 15px;
+}
+.lv-desk-grid span {
+  font-size: 12px;
+}
+
+.lv-slots {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  animation: lv-in 0.35s ease-out backwards;
+}
+.lv-slots:nth-child(2) {
+  animation-delay: 0.05s;
+}
+.lv-slots:nth-child(3) {
+  animation-delay: 0.1s;
+}
+.lv-slots h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.lv-slots button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  text-align: left;
+  transition: border-color 0.15s, transform 0.2s var(--spring);
+}
+.lv-slots button:hover {
+  border-color: var(--ink);
+  transform: translateX(4px);
+}
+.lv-slots strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lv-slots span {
+  color: var(--muted);
+  font-size: 14px;
+  text-align: right;
+}
+
+/* ---------- Živý půdorys ---------- */
+.lp {
+  position: sticky;
+  top: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 14px;
+}
+.lp-floors {
+  display: flex;
+}
+.lp-floors button {
+  flex: 1;
+  padding: 0 8px;
+}
+.lp-count {
+  display: inline-block;
+  margin-left: 6px;
+  min-width: 20px;
+  border-radius: 99px;
+  background: var(--free-bg);
+  color: #0d5a42;
+  font-size: 12px;
+  line-height: 20px;
+}
+.lp-count.none {
+  background: transparent;
+  color: var(--muted);
+}
+.lp-canvas {
+  position: relative;
+  container-type: inline-size;
+  margin: 14px 0 8px;
+  transition: aspect-ratio 0.3s;
+}
+.lp-canvas img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity 0.3s, transform 0.4s var(--spring);
+  pointer-events: none;
+}
+.lp-canvas img.on {
+  opacity: 1;
+  transform: none;
+}
+.lp-room {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 1.5px solid transparent;
+  border-radius: 4px;
+  font-size: clamp(9px, 2.3cqw, 14px);
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  overflow: hidden;
+  animation: lv-light 0.45s ease-out;
+  transition: background 0.35s, border-color 0.2s, color 0.35s, opacity 0.3s, box-shadow 0.2s;
+}
+.lp-room.free {
+  background: rgba(24, 160, 116, 0.3);
+  color: #07432f;
+}
+.lp-room.short {
+  background: rgba(24, 160, 116, 0.13);
+  color: #07432f;
+}
+.lp-room.busy {
+  background: rgba(98, 102, 111, 0.26);
+  color: #3f434b;
+}
+.lp-room.locked {
+  background: repeating-linear-gradient(45deg, rgba(98, 102, 111, 0.24) 0 5px, rgba(98, 102, 111, 0.12) 5px 10px);
+  color: #3f434b;
+}
+.lp-room.mine {
+  background: var(--red);
+  color: #fff;
+}
+.lp-room.dim {
+  opacity: 0.4;
+}
+.lp-room.focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 4px rgba(21, 23, 28, 0.12);
+  opacity: 1;
+  z-index: 2;
+}
+.lp-room.rot span {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+}
+.lp-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: clamp(8px, 1.9cqw, 12px);
+  color: var(--muted);
+  pointer-events: none;
+  white-space: nowrap;
+}
+.lp-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.lp-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  margin-left: 10px;
+}
+.lp-legend i:first-child {
+  margin-left: 0;
+}
+.lp-legend .free {
+  background: rgba(24, 160, 116, 0.4);
+}
+.lp-legend .busy {
+  background: var(--busy);
+}
+.lp-legend .mine {
+  background: var(--red);
+}
+
+/* ---------- Vstupenka ---------- */
+.ticket-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(21, 23, 28, 0.55);
+  animation: lv-fade 0.2s;
+}
+.ticket {
+  width: 100%;
+  max-width: 360px;
+  color: var(--ink);
+  text-align: center;
+  animation: ticket-in 0.55s var(--spring);
+}
+.ticket-top,
+.ticket-bottom {
+  background: var(--card);
+  padding: 28px 24px 20px;
+}
+.ticket-top {
+  border-radius: 24px 24px 0 0;
+}
+.ticket-bottom {
+  border-radius: 0 0 24px 24px;
+  padding-top: 16px;
+}
+.ticket-cut {
+  height: 24px;
+  background: radial-gradient(circle at 0 50%, transparent 11px, #fff 12px) left / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, transparent 11px, #fff 12px) right / 51% 100% no-repeat;
+  position: relative;
+}
+.ticket-cut::after {
+  content: "";
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  top: 50%;
+  border-top: 2px dashed var(--line);
+}
+.ticket-check {
+  display: block;
+  margin: 0 auto;
+  width: 56px;
+  height: 56px;
+}
+.ticket-check circle {
+  fill: var(--red);
+}
+.ticket-check path {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 24;
+  animation: ticket-draw 0.4s 0.25s ease-out backwards;
+}
+.ticket p {
+  margin: 0;
+}
+.ticket-kicker {
+  color: var(--muted);
+  font-size: 14px;
+  padding-top: 10px;
+}
+.ticket h2 {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  margin: 4px 0;
+  text-wrap: balance;
+}
+.ticket-place,
+.ticket-day {
+  color: var(--muted);
+  font-size: 15px;
+}
+.ticket-time {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.ticket-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.ticket-actions .lv-btn {
+  flex: 1 1 auto;
+}
+.ticket-undo {
+  margin-top: 10px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  text-decoration: underline;
+}
+
+/* ---------- Kalendář ve stejném stylu ---------- */
+.dash-calendar {
+  padding-top: 20px;
+  animation: lv-in 0.3s ease-out;
+}
+.dash-calendar .overview-wrap,
+.dash-calendar .overview-user-filter {
+  max-width: 1240px;
+}
+.dash-calendar .overview-wrap {
+  padding-top: 16px;
+}
+.dash-calendar .section-title {
+  background: none;
+  color: var(--ink);
+  padding: 0;
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+/* Poslední hodina by se jinak uřízla o zaoblený okraj. */
+.dash-calendar .overview-hours span:last-child {
+  transform: translateX(-100%);
+}
+.dash-calendar .code {
+  display: none;
+}
+.dash-calendar .overview-grid,
+.dash-calendar .table-scroll {
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+}
+.dash-calendar .overview-hours {
+  background: none;
+}
+.dash-calendar .overview-row {
+  min-height: 48px;
+}
+.dash-calendar .overview-row-label {
+  border-right-color: var(--line);
+  font-weight: 500;
+}
+.dash-calendar .overview-block,
+.dash-calendar .overview-block.space {
+  background: #d3d5d9;
+  color: #2b2e35;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 8px;
+  animation: lv-grow 0.4s var(--spring);
+  transform-origin: left;
+}
+.dash-calendar .overview-block.mine {
+  background: var(--red);
+  color: #fff;
+}
+.dash-calendar .overview-block.draggable:hover {
+  box-shadow: 0 4px 14px rgba(21, 23, 28, 0.22);
+}
+.dash-calendar .overview-now {
+  background: var(--red);
+}
+.dash-calendar .overview-locked-block,
+.dash-calendar .week-cell-locked {
+  background: #f1f1ee !important;
+  color: var(--muted);
+}
+.dash-calendar .week-cell-locked-inner {
+  color: var(--muted);
+}
+.dash-calendar .week-cell-booking,
+.dash-calendar .week-cell-booking.space {
+  background: #e6e7e9;
+  border-left: 0;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.dash-calendar .week-cell-booking.mine {
+  background: var(--red);
+  color: #fff;
+}
+.dash-calendar th.week-today,
+.dash-calendar td.week-today {
+  background: #f6f6f2;
+}
+.dash-calendar .overview-mode-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* Panel s podrobnostmi vyjede ze strany, na mobilu zespodu. */
+.panel-overlay {
+  animation: lv-fade 0.2s;
+}
+.panel {
+  animation: panel-side 0.35s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+@media (max-width: 900px) {
+  .lv-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp {
+    position: static;
+  }
+}
+@media (max-width: 720px) {
+  .dash-bar,
+  .lv {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .dash-bar {
+    padding-top: 12px;
+  }
+  .lv-hero {
+    padding: 20px 0 16px;
+  }
+  .lv-hero h2 {
+    margin-bottom: 16px;
+  }
+  .lv-controls {
+    gap: 8px;
+  }
+  .lv-controls .lv-seg {
+    display: flex;
+    width: 100%;
+  }
+  .lv-controls .lv-seg > * {
+    flex: 1 1 auto;
+    padding: 0 6px;
+    text-align: center;
+  }
+  .lv-days {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 0 16px;
+    scrollbar-width: none;
+  }
+  .lv-days > * {
+    flex: none;
+  }
+  .lv-card {
+    padding: 16px;
+  }
+  .lv-card-head {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .lv-card-head span {
+    text-align: left;
+  }
+  .lv-card-actions {
+    flex-wrap: nowrap;
+  }
+  .lv-card-actions .book {
+    flex: 1 1 auto;
+    padding: 0 8px;
+  }
+  .lv-card-actions .quiet {
+    padding: 0 10px;
+  }
+  .lv-card.busy .lv-card-actions,
+  .lv-card.mine .lv-card-actions {
+    margin-left: -10px;
+  }
+  .dash-tabs button,
+  .dash-bar .lv-btn {
+    font-size: 13px;
+    padding: 0 11px;
+  }
+  .panel {
+    animation-name: panel-up;
+  }
+}
+
+@keyframes lv-roll {
+  from {
+    transform: translateY(50%);
+    opacity: 0;
+  }
+}
+@keyframes lv-in {
+  from {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+@keyframes lv-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes lv-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes lv-light {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ticket-in {
+  from {
+    transform: translateY(80px) rotate(-3deg);
+    opacity: 0;
+  }
+}
+@keyframes ticket-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+@keyframes panel-side {
+  from {
+    transform: translateX(60px);
+    opacity: 0;
+  }
+}
+@keyframes panel-up {
+  from {
+    transform: translateY(60px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-bar *,
+  .lv *,
+  .dash-calendar,
+  .dash-calendar *,
+  .ticket-overlay,
+  .ticket-overlay *,
+  .panel-overlay,
+  .panel {
+    animation: none !important;
+    transition: none !important;
+  }
+}

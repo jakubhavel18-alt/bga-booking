@@ -64,7 +64,7 @@ export default function Header({ profile }: { profile: Profile | null }) {
             </Link>
           )}
           <Link href="/dashboard" onClick={() => setMenuOpen(false)}>
-            Půdorys
+            Rezervace
           </Link>
           <button className="logout" onClick={handleLogout}>
             Odhlásit

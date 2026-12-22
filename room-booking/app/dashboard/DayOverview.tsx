@@ -192,7 +192,10 @@ export default function DayOverview({
   const nowPct = nowIso && toLocalDateStr(new Date(nowIso)) === date ? pct(nowIso) : null;
   const showNow = nowPct !== null && nowPct > 0 && nowPct < 100;
 
-  const visibleRooms = visibleRoomIds ? rooms.filter((r) => visibleRoomIds.includes(r.id)) : rooms;
+  // Zasedačky nahoře, stoly pod nimi.
+  const visibleRooms = (visibleRoomIds ? rooms.filter((r) => visibleRoomIds.includes(r.id)) : rooms)
+    .slice()
+    .sort((a, b) => Number(a.type === "space") - Number(b.type === "space"));
 
   function bookingsForRoomDay(roomId: string, dayStr: string) {
     return bookings
@@ -388,7 +391,7 @@ export default function DayOverview({
     <div className="overview-wrap">
       <div className="overview-header">
         <h2 className="font-display section-title">
-          {viewMode === "day" ? "Denní přehled — kdo, kde, kdy" : "Týdenní přehled — kdo, kde, kdy"}
+          {viewMode === "day" ? fmtDayHeader(date) : `${fmtDayHeader(weekStart)} – ${fmtDayHeader(weekDates[6])}`}
         </h2>
         <div className="overview-mode-toggle">
           <button
@@ -514,7 +517,7 @@ export default function DayOverview({
                     return (
                       <div
                         key={b.id}
-                        className={`overview-block ${room.type} ${manageable ? "draggable" : ""} ${
+                        className={`overview-block ${room.type} ${b.user_id && b.user_id === currentUserId ? "mine" : ""} ${manageable ? "draggable" : ""} ${
                           isBeingDragged ? "dragging" : ""
                         }`}
                         style={{
@@ -605,7 +608,9 @@ export default function DayOverview({
                             return (
                               <div
                                 key={b.id}
-                                className={`week-cell-booking ${room.type}`}
+                                className={`week-cell-booking ${room.type} ${
+                                  b.user_id && b.user_id === currentUserId ? "mine" : ""
+                                }`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setDetailBookingId(b.id);
