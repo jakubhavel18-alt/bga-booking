@@ -622,12 +622,12 @@
 .b3 {
   --on: #15171c;
   --on-soft: rgba(21, 23, 28, 0.62);
-  --halo: rgba(255, 255, 255, 0.75);
+  --halo: #fbfaf6;
 }
 .b3.night {
   --on: #ffffff;
   --on-soft: rgba(255, 255, 255, 0.72);
-  --halo: rgba(20, 25, 40, 0.8);
+  --halo: #1d2436;
 }
 .b3-rail button,
 .b3-label,
@@ -648,7 +648,6 @@
   display: block;
 }
 .b3-rail button {
-  text-shadow: 0 0 6px var(--halo);
   padding: 6px 12px 6px 20px;
   transition: opacity 0.2s;
 }
@@ -699,7 +698,24 @@
   visibility: hidden;
   padding: 0 0 26px;
   text-align: center;
-  text-shadow: 0 0 3px var(--halo), 0 0 8px var(--halo), 0 0 8px var(--halo);
+}
+/* Ostrý obrys v barvě pozadí, ať je text čitelný i přes zdi a okna. */
+.b3-label,
+.b3-spot {
+  text-shadow: 1.5px 0 var(--halo), -1.5px 0 var(--halo), 0 1.5px var(--halo), 0 -1.5px var(--halo),
+    1px 1px var(--halo), -1px 1px var(--halo), 1px -1px var(--halo), -1px -1px var(--halo),
+    0 0 6px var(--halo), 0 0 10px var(--halo);
+}
+.b3-spot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  color: var(--on);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .b3-label.high {
   padding-bottom: 62px;
@@ -722,8 +738,21 @@
   letter-spacing: -0.01em;
 }
 .b3-label span {
-  font-size: 12px;
-  color: var(--on-soft);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on);
+}
+.b3-label.free span {
+  color: #0b6b4b;
+}
+.b3-label.mine span {
+  color: #b8151a;
+}
+.b3.night .b3-label.free span {
+  color: #8be3c0;
+}
+.b3.night .b3-label.mine span {
+  color: #ff9a9d;
 }
 .b3-label.dim {
   opacity: 0.55;
@@ -994,7 +1023,10 @@
     font-size: 12px;
   }
   .b3-label span {
-    font-size: 11px;
+    font-size: 12px;
+  }
+  .b3-spot {
+    display: none;
   }
   .b3-back {
     left: 12px;
@@ -1142,4 +1174,22 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+.lv-more {
+  width: 100%;
+  padding: 14px 20px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.lv-more:hover {
+  background: var(--card);
+  color: var(--ink);
 }

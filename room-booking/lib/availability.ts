@@ -17,9 +17,28 @@ export function knownCapacity(room: Room): number | null {
 export function fitsSize(room: Room, size: Size): boolean {
   if (room.type === "space") return size === "solo";
   const cap = knownCapacity(room);
-  if (size === "solo") return cap !== null && cap <= SMALL_MAX;
-  if (cap === null) return true;
-  return size === "small" || cap > SMALL_MAX;
+  return size !== "big" || cap === null || cap > SMALL_MAX;
+}
+
+// Pro jednoho a do pěti lidí se nabízejí nejvýš dvě místnosti, tyhle první.
+export const MAX_OFFERED = 2;
+const PREFERRED = ["zasedačka nahoře malá", "zasedačka nahoře velká"];
+// Od téhle kapacity je to sál a pro pár lidí se nabízí až jako poslední.
+const HALL_MIN = 20;
+export const isHall = (room: Room) => (knownCapacity(room) ?? 0) >= HALL_MIN;
+
+export function byOffer(a: Room, b: Room): number {
+  const order = (r: Room) => {
+    const i = PREFERRED.indexOf(r.name.trim().toLocaleLowerCase("cs"));
+    return isHall(r) ? 99 : i < 0 ? PREFERRED.length : i;
+  };
+  return order(a) - order(b) || byCapacity(a, b);
+}
+
+// Vynechá sál, když je pro pár lidí volné i něco jiného.
+export function skipHall(free: Room[], size: Size): Room[] {
+  const rest = size === "big" ? free : free.filter((r) => !isHall(r));
+  return rest.length > 0 ? rest : free;
 }
 
 export const isLocked = (room: Room) => !!room.permanent_occupant?.trim();
@@ -73,10 +92,11 @@ export function findSlots(
   bookings: Booking[],
   now: number,
   durationMin: number,
+  size: Size,
   maxDays = 5
 ): FoundSlot[] {
   const found: FoundSlot[] = [];
-  const candidates = rooms.filter((r) => !isLocked(r)).sort(byCapacity);
+  const candidates = rooms.filter((r) => !isLocked(r) && fitsSize(r, size)).sort(byOffer);
   let date = toLocalDateStr(new Date(now));
   let days = 0;
   for (let i = 0; i < 30 && days < maxDays; i++, date = addDaysLocalStr(date, 1)) {
@@ -90,8 +110,11 @@ export function findSlots(
       const free =
         t < now
           ? []
-          : candidates.filter(
-              (r) => roomState(r.id, bookings, t, t + durationMin * MIN).kind === "free"
+          : skipHall(
+              candidates.filter(
+                (r) => roomState(r.id, bookings, t, t + durationMin * MIN).kind === "free"
+              ),
+              size
             );
       if (free.length > 0) {
         found.push({ date, start: t, rooms: free.length, bestRoom: free[0] });

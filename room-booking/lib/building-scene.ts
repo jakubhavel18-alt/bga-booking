@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import building from "@/lib/building.json";
+import { INTERIOR, type Finish } from "@/lib/building-interior";
 import { sunPosition } from "@/lib/sun";
 
-// 3D model budovy. Zdi, okna a schody jsou z půdorysu (building.json),
-// místnosti z databáze. Kreslí se jen když se něco hýbe, ať nežere baterii.
+// 3D model budovy. Zdi a okna jsou z půdorysu (building.json), schody a
+// vybavení z building-interior.ts, místnosti z databáze. Kreslí se jen když se něco hýbe, ať nežere baterii.
 
 export type SceneStatus = "free" | "short" | "busy" | "mine" | "locked";
 
@@ -40,6 +41,7 @@ const WALL = 13;
 const CENTER_X = 91.2;
 const CENTER_Z = -85.4;
 const START_YAW = 0.62;
+const WOOD = 0xd3ab82;
 const GROUND_SHADOW = 0.16;
 
 const COLORS: Record<SceneStatus, number> = {
@@ -141,23 +143,31 @@ export function createBuildingScene(
       }
       caps.push(boxAt(x0, z0, x1, z1, WALL, WALL + 0.5));
     }
-    for (const [a, b, c, d] of plan.stairs) {
-      const [x0, z0, x1, z1] = [X(a), Z(b), X(c), Z(d)];
-      if (index === building.length - 1) continue;
-      const alongZ = z1 - z0 > x1 - x0;
-      const steps = 8;
+    const interior = INTERIOR[index];
+    const furniture: Record<Finish, THREE.BufferGeometry[]> = {
+      white: solid,
+      wood: [],
+      dark: [],
+      fabric: [],
+      metal: [],
+      floor: [],
+    };
+    for (const { x, from, to, y0, y1, steps } of interior.flights) {
       for (let i = 0; i < steps; i++) {
-        const top = ((i + 1) / steps) * 8;
-        const f0 = i / steps;
-        const f1 = (i + 1) / steps;
-        solid.push(
-          alongZ
-            ? boxAt(x0 + 0.4, z1 - (z1 - z0) * f1, x1 - 0.4, z1 - (z1 - z0) * f0, 0, top)
-            : boxAt(x0 + (x1 - x0) * f0, z0 + 0.4, x0 + (x1 - x0) * f1, z1 - 0.4, 0, top)
+        const za = Z(from + ((to - from) * i) / steps);
+        const zb = Z(from + ((to - from) * (i + 1)) / steps);
+        const top = y0 + ((y1 - y0) * (i + 1)) / steps;
+        solid.push(boxAt(X(x[0]), Math.min(za, zb), X(x[1]), Math.max(za, zb), Math.min(0, y0), top));
+        // Dřevěný stupeň se světlou hranou, aby byly schody vidět i shora.
+        furniture.wood.push(
+          boxAt(X(x[0]) + 0.8, Math.min(za, zb) + 0.55, X(x[1]) - 0.8, Math.max(za, zb) - 0.55, top, top + 0.22)
         );
       }
     }
-    const slabs = plan.slabs.map((points) => {
+    for (const [x0, z0, x1, z1, y0, y1, finish] of interior.boxes)
+      furniture[finish].push(boxAt(X(x0), Z(z0), X(x1), Z(z1), y0, y1));
+    const slabs = plan.slabs.map((outline, i) => {
+      const points = i === interior.stairSlab.index ? interior.stairSlab.shape : outline;
       const shape = new THREE.Shape(points.map(([x, z]) => new THREE.Vector2(X(x), -Z(z))));
       const g = new THREE.ExtrudeGeometry(shape, { depth: 1.5, bevelEnabled: false });
       g.rotateX(-Math.PI / 2);
@@ -186,6 +196,11 @@ export function createBuildingScene(
     add(slabs, { color: FLOOR });
     add(solid, { color: 0xffffff });
     add(caps, { color: 0x16233d });
+    add(furniture.wood, { color: WOOD });
+    add(furniture.floor, { color: FLOOR });
+    add(furniture.dark, { color: 0x3a4154 });
+    add(furniture.fabric, { color: 0x8a9cbd });
+    add(furniture.metal, { color: 0xa9adb5, roughness: 0.4 });
     const glassMaterial = add(
       glass,
       { color: 0x9fc4dc, opacity: 0.45, transparent: true, roughness: 0.15, emissive: lampColor, emissiveIntensity: 0 },
@@ -299,7 +314,7 @@ export function createBuildingScene(
       floor.fades.push({ material: m, base: 1 });
       return result;
     };
-    mesh(wood, { color: 0xd3ab82 });
+    mesh(wood, { color: WOOD });
     mesh(seats, { color: 0xf7f5f0 });
     const people = bodies.length ? mesh(bodies, { color: 0x2b3245 }) : null;
 
@@ -312,6 +327,19 @@ export function createBuildingScene(
 
     return { data, pad, rim, people, color, glow: 0, presence: 0, hit, anchor: new THREE.Vector3(cx, 9, cz) };
   });
+
+  // Popsaná místa, která se nerezervují (kuchyňka, posezení).
+  const spots = new Map(
+    INTERIOR.flatMap((interior, floor) =>
+      interior.spots.map((s) => {
+        const [ox, oz] = building[floor].origin;
+        return [
+          s.id,
+          { floor, anchor: new THREE.Vector3(s.x - ox - CENTER_X, 7, s.z - oz - CENTER_Z) },
+        ] as const;
+      })
+    )
+  );
 
   // Podstavec, na který dopadá stín celé budovy.
   const ground = new THREE.Mesh(new THREE.CircleGeometry(460, 48), new THREE.ShadowMaterial({ opacity: GROUND_SHADOW }));
@@ -495,9 +523,10 @@ export function createBuildingScene(
     onFrame(
       (id) => {
         const n = nodes.find((r) => r.data.id === id);
-        if (!n) return { x: 0, y: 0, visible: false };
-        const f = floors[n.data.floor];
-        probe.copy(n.anchor);
+        const spot = spots.get(id);
+        if (!n && !spot) return { x: 0, y: 0, visible: false };
+        const f = floors[n ? n.data.floor : (spot as { floor: number }).floor];
+        probe.copy(n ? n.anchor : (spot as { anchor: THREE.Vector3 }).anchor);
         probe.add(f.group.position);
         return toScreen(probe, f.opacity > 0.6);
       },

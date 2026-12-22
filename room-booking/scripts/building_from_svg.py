@@ -1,5 +1,6 @@
-"""Vytáhne z půdorysu (SVG export z CubiCasa) zdi, okna, dveře a schody pro 3D
-model budovy a uloží je do lib/building.json. Spouští se jen po změně půdorysu:
+"""Vytáhne z půdorysu (SVG export z CubiCasa) zdi, okna a dveře pro 3D model
+budovy a uloží je do lib/building.json. Schody a vybavení jsou v
+lib/building-interior.ts. Spouští se jen po změně půdorysu:
 
     python3 scripts/building_from_svg.py
 """
@@ -97,7 +98,7 @@ def split_wall(wall, openings):
 def main():
     polys, floors = polygons(), []
     for vx, vy, vw, vh in VIEWS:
-        walls, openings, rooms, stairs = [], [], [], []
+        walls, openings, rooms = [], [], []
         for fill, stroke, pts in polys:
             cx, cy = sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
             if not (vx <= cx <= vx + vw and vy <= cy <= vy + vh):
@@ -113,13 +114,10 @@ def main():
                 openings.append(("g", b))
             elif fill == WHITE and stroke == WHITE:
                 rooms.append([[round(x, 1), round(y, 1)] for x, y in pts])
-            elif fill and fill.startswith("rgba") and not thin:
-                stairs.append([round(v, 1) for v in b])
         floors.append({
             "size": [vw, vh],
             "walls": [p for w in walls for p in split_wall(w, openings)],
             "slabs": rooms,
-            "stairs": stairs,
         })
     # Patra se zarovnají podle levé a spodní obvodové zdi.
     for f in floors:
@@ -133,6 +131,6 @@ if __name__ == "__main__":
     for i, f in enumerate(main()):
         kinds = [w[4] for w in f["walls"]]
         print(i, "zdi", kinds.count("w"), "okna", kinds.count("g"), "desky", len(f["slabs"]),
-              "schody", f["stairs"], "počátek", f["origin"],
+              "počátek", f["origin"],
               "rozsah", [min(w[0] for w in f["walls"]), min(w[1] for w in f["walls"]),
                          max(w[2] for w in f["walls"]), max(w[3] for w in f["walls"])])

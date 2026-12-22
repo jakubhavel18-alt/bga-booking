@@ -4,14 +4,18 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import LivePlan from "./LivePlan";
 import type { PlanStatus } from "./plan-shared";
 import {
+  MAX_OFFERED,
   SMALL_MAX,
   byCapacity,
+  byOffer,
   findSlots,
   fitsSize,
+  isHall,
   isLocked,
   knownCapacity,
   plural,
   roomState,
+  skipHall,
   type RoomState,
   type Size,
 } from "@/lib/availability";
@@ -133,17 +137,59 @@ export default function LiveView({
   const usable = rooms.filter((r) => !isLocked(r));
   const desks = usable.filter((r) => r.type === "space").sort(byCapacity);
   const rank: Record<PlanStatus, number> = { mine: 0, free: 1, short: 2, busy: 3, locked: 4 };
-  const listed = usable
+  const fitting = usable
     .filter((r) => r.type === "meeting_room" && fitsSize(r, size))
-    .sort((a, b) => rank[statusOf(a)] - rank[statusOf(b)] || byCapacity(a, b));
+    .sort((a, b) => rank[statusOf(a)] - rank[statusOf(b)] || byOffer(a, b));
 
   const freeDesks = desks.filter((r) => statusOf(r) === "free");
-  const counted = size === "solo" ? freeDesks : listed.filter((r) => statusOf(r) === "free");
-  const n = counted.length;
+  const cowork = size === "solo" ? freeDesks : [];
+  const freeRooms = skipHall(
+    [...fitting.filter((r) => statusOf(r) === "free"), ...cowork],
+    size
+  ).filter((r) => r.type === "meeting_room");
+  // Bez volné místnosti dostane člověk, který hledá jen pro sebe, cowork.
+  const deskFirst = size === "solo" && freeRooms.length === 0;
+  const n = deskFirst ? freeDesks.length : freeRooms.length;
+
+  const usableNow = (r: Room) => {
+    const s = states.get(r.id);
+    return s?.kind === "free" || (s?.kind === "short" && s.until - start >= SHORTEST);
+  };
+  const otherUsable = cowork.length > 0 || fitting.some((r) => !isHall(r) && usableNow(r));
+  // Sál se pro pár lidí ukáže, jen když nic jiného volného nezbývá.
+  const hallHidden = (r: Room) =>
+    size !== "big" &&
+    isHall(r) &&
+    statusOf(r) !== "mine" &&
+    (statusOf(r) === "free" ? !freeRooms.includes(r) : otherUsable);
+  const pool = fitting.filter((r) => !hallHidden(r));
+  const offered =
+    size === "big"
+      ? pool
+      : pool.filter((r) => statusOf(r) === "mine" || usableNow(r)).slice(0, MAX_OFFERED);
+  const hidden = pool.filter((r) => !offered.includes(r));
+  const hiddenFree = hidden.filter((r) => statusOf(r) === "free").length;
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => setExpanded(false), [size]);
+  const listed = expanded ? [...offered, ...hidden] : offered;
+  const deskCard = size === "solo" && desks.length > 0;
+  const foldedDesks = deskCard && !deskFirst;
+  const moreText = [
+    foldedDesks ? `cowork (${freeDesks.length} ${plural(freeDesks.length, "volné místo", "volná místa", "volných míst")})` : null,
+    hidden.length
+      ? hiddenFree === hidden.length
+        ? `${hiddenFree} ${plural(hiddenFree, "volná místnost", "volné místnosti", "volných místností")}`
+        : `${hidden.length} ${plural(hidden.length, "místnost", "místnosti", "místností")}${
+            hiddenFree ? ` (${hiddenFree} ${plural(hiddenFree, "volná", "volné", "volných")})` : ""
+          }`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" a ");
 
   // Půdorys: patro vybírá člověk, nebo karta, na kterou zrovna ukazuje.
   const [floor, setFloor] = useState<number>(
-    () => (listed[0] ?? desks[0] ?? rooms.find((r) => r.floor !== null))?.floor ?? 0
+    () => (offered[0] ?? desks[0] ?? rooms.find((r) => r.floor !== null))?.floor ?? 0
   );
   const [focusId, setFocusId] = useState<string | null>(null);
   const hoverTimer = useRef<number>(undefined);
@@ -158,7 +204,7 @@ export default function LiveView({
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
 
   // Po změně výběru ukázat patro s první vyhovující místností.
-  const topFloor = (size === "solo" ? (freeDesks[0] ?? desks[0]) : listed[0])?.floor;
+  const topFloor = (deskFirst ? (freeDesks[0] ?? offered[0]) : offered[0])?.floor;
   useEffect(() => {
     if (topFloor !== null && topFloor !== undefined) setFloor(topFloor);
   }, [size, topFloor]);
@@ -207,10 +253,11 @@ export default function LiveView({
     () =>
       mode === "find"
         ? findSlots(
-            rooms.filter((r) => fitsSize(r, size)),
+            rooms,
             bookings,
             now,
-            duration
+            duration,
+            size
           )
         : [],
     [mode, rooms, bookings, now, duration, size]
@@ -258,7 +305,7 @@ export default function LiveView({
   }
 
   // Hlavní akce je jen jedna: první místnost, kterou jde vzít na celou dobu.
-  const primaryId = size === "solo" ? undefined : listed.find((r) => statusOf(r) === "free")?.id;
+  const primaryId = offered.find((r) => statusOf(r) === "free")?.id;
 
   function card(room: Room) {
     const state = states.get(room.id) as RoomState;
@@ -318,13 +365,51 @@ export default function LiveView({
     );
   }
 
+  function deskGrid() {
+    return (
+      <article className={`lv-card lv-desks ${freeDesks.length ? "free" : "busy"}`}>
+        <div className="lv-card-head">
+          <h3>Cowork</h3>
+          <span>
+            {freeDesks.length} z {desks.length} volných
+          </span>
+        </div>
+        <div className="lv-desk-grid">
+          {desks.map((r) => {
+            const s = statusOf(r);
+            return (
+              <button
+                key={r.id}
+                type="button"
+                className={`${s} ${focusId === r.id ? "focus" : ""}`}
+                disabled={pending !== null}
+                title={r.name}
+                onMouseEnter={() => pointAt(r)}
+                onMouseLeave={() => pointAt(null)}
+                onClick={() => (s === "free" ? book(r, end) : onOpenRoom(r, viewDate, time(start), time(end)))}
+              >
+                <strong>{r.name.replace(/^cowork\s*/i, "") || r.name}</strong>
+                <span>{stateText(r, states.get(r.id) as RoomState)}</span>
+              </button>
+            );
+          })}
+        </div>
+        {error && desks.some((r) => r.id === error.roomId) && (
+          <p className="lv-error" role="alert">
+            {error.text}
+          </p>
+        )}
+      </article>
+    );
+  }
+
   const noun =
-    size === "solo"
+    deskFirst
       ? plural(n, "místo v coworku", "místa v coworku", "míst v coworku")
       : plural(n, "místnost", "místnosti", "místností");
   const verb = plural(n, "je", "jsou", "je");
   const adjective =
-    size === "solo" ? plural(n, "volné", "volná", "volných") : plural(n, "volná", "volné", "volných");
+    deskFirst ? plural(n, "volné", "volná", "volných") : plural(n, "volná", "volné", "volných");
   const when =
     mode === "now" ? "Teď" : `${dayName(date, today)} ${date === today || date === addDaysLocalStr(today, 1) ? "v " : ""}${toTime(pickMinute)}`;
   // Pozdě večer už dnes není co vybírat, nabídka začíná zítřkem.
@@ -339,7 +424,7 @@ export default function LiveView({
             <>Nejbližší volné termíny</>
           ) : n === 0 ? (
             <>
-              {when} {size === "solo" ? "není v coworku volno" : "nemá nic volno na celou dobu"}
+              {when} nic není volné na celou dobu
             </>
           ) : (
             <>
@@ -479,42 +564,19 @@ export default function LiveView({
             </>
           ) : (
             <>
-              {size === "solo" && desks.length > 0 && (
-                <article className={`lv-card lv-desks ${freeDesks.length ? "free" : "busy"}`}>
-                  <div className="lv-card-head">
-                    <h3>Cowork</h3>
-                    <span>
-                      {freeDesks.length} z {desks.length} volných
-                    </span>
-                  </div>
-                  <div className="lv-desk-grid">
-                    {desks.map((r) => {
-                      const s = statusOf(r);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`${s} ${focusId === r.id ? "focus" : ""}`}
-                          disabled={pending !== null}
-                          title={r.name}
-                          onMouseEnter={() => pointAt(r)}
-                          onMouseLeave={() => pointAt(null)}
-                          onClick={() => (s === "free" ? book(r, end) : onOpenRoom(r, viewDate, time(start), time(end)))}
-                        >
-                          <strong>{r.name.replace(/^cowork\s*/i, "") || r.name}</strong>
-                          <span>{stateText(r, states.get(r.id) as RoomState)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {error && desks.some((r) => r.id === error.roomId) && (
-                    <p className="lv-error" role="alert">
-                      {error.text}
-                    </p>
-                  )}
-                </article>
-              )}
+              {deskCard && deskFirst && deskGrid()}
               {listed.map(card)}
+              {expanded && foldedDesks && deskGrid()}
+              {moreText && (
+                <button
+                  type="button"
+                  className="lv-more"
+                  aria-expanded={expanded}
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? "Skrýt další možnosti" : `Další možnosti: ${moreText}`}
+                </button>
+              )}
               {n === 0 && (
                 <button type="button" className="lv-btn dark wide" onClick={() => setMode("find")}>
                   Najít nejbližší volný termín
@@ -525,7 +587,7 @@ export default function LiveView({
                   Váš účet zatím nemá přiřazené žádné místnosti. Ozvěte se prosím správci.
                 </p>
               )}
-              {rooms.length > 0 && listed.length === 0 && size !== "solo" && (
+              {rooms.length > 0 && fitting.length === 0 && size !== "solo" && (
                 <p className="lv-note">Pro tolik lidí tu žádná místnost není.</p>
               )}
             </>
@@ -539,7 +601,7 @@ export default function LiveView({
           at={start}
           onFloor={setFloor}
           statusOf={statusOf}
-          dimmed={(r) => !isLocked(r) && !fitsSize(r, size)}
+          dimmed={(r) => !isLocked(r) && (!fitsSize(r, size) || hallHidden(r))}
           describe={(r) =>
             isLocked(r) ? "Trvale obsazeno" : stateText(r, states.get(r.id) as RoomState)
           }
