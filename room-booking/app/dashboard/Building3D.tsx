@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createBuildingScene, type SceneState } from "@/lib/building-scene";
 import { FLOORS } from "@/lib/floors";
-import { INTERIOR } from "@/lib/building-interior";
 import { sunPosition } from "@/lib/sun";
 import { knownCapacity } from "@/lib/availability";
 import type { Room } from "@/lib/types";
@@ -225,21 +224,6 @@ export default function Building3D({
           Celá budova
         </button>
       )}
-      {floor !== null &&
-        INTERIOR[floor]?.spots.map((spot) => (
-          <span
-            key={spot.id}
-            className="b3-spot"
-            ref={(el) => {
-              if (el) {
-                labels.current.set(spot.id, el);
-                scene.current?.update(stateRef.current);
-              } else labels.current.delete(spot.id);
-            }}
-          >
-            {spot.name}
-          </span>
-        ))}
       {placed
         .filter((r) => (floor === null ? r.id === focusId : r.floor === floor))
         // Sousední popisky mají různě dlouhou linku, ať se nepřekrývají.

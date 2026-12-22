@@ -700,22 +700,10 @@
   text-align: center;
 }
 /* Ostrý obrys v barvě pozadí, ať je text čitelný i přes zdi a okna. */
-.b3-label,
-.b3-spot {
+.b3-label {
   text-shadow: 1.5px 0 var(--halo), -1.5px 0 var(--halo), 0 1.5px var(--halo), 0 -1.5px var(--halo),
     1px 1px var(--halo), -1px 1px var(--halo), 1px -1px var(--halo), -1px -1px var(--halo),
     0 0 6px var(--halo), 0 0 10px var(--halo);
-}
-.b3-spot {
-  position: absolute;
-  top: 0;
-  left: 0;
-  visibility: hidden;
-  color: var(--on);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  pointer-events: none;
 }
 .b3-label.high {
   padding-bottom: 62px;
@@ -1024,9 +1012,6 @@
   }
   .b3-label span {
     font-size: 12px;
-  }
-  .b3-spot {
-    display: none;
   }
   .b3-back {
     left: 12px;

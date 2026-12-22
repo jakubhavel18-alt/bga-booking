@@ -21,7 +21,6 @@ export interface Interior {
   stairSlab: { index: number; shape: [number, number][] };
   flights: Flight[];
   boxes: Box[];
-  spots: { id: string; name: string; x: number; z: number }[];
 }
 
 // Polovina výšky patra = výška mezipodesty.
@@ -84,7 +83,6 @@ export const INTERIOR: Interior[] = [
       [32.9, 99.4, 56.2, 108, 5, 5.5, "wood"],
       [48.3, 108, 56.2, 129.6, 5, 5.5, "wood"],
     ],
-    spots: [],
   },
   {
     stairSlab: {
@@ -127,10 +125,6 @@ export const INTERIOR: Interior[] = [
       [82.5, 149.5, 91.5, 158.5, 1.8, 2.5, "wood"],
       [84.5, 151.5, 89.5, 156.5, 0, 1.8, "dark"],
     ],
-    spots: [
-      { id: "spot-kuchynka", name: "Kuchyňka", x: 24, z: 114 },
-      { id: "spot-posezeni", name: "Posezení", x: 87, z: 137 },
-    ],
   },
   {
     stairSlab: {
@@ -142,6 +136,5 @@ export const INTERIOR: Interior[] = [
       { x: [8.4, 23.3], from: 62.6, to: 29.4, y0: 0, y1: HALF, steps: 7 },
     ],
     boxes: landing(63.9),
-    spots: [],
   },
 ];

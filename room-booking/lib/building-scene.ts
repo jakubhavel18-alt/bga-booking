@@ -328,19 +328,6 @@ export function createBuildingScene(
     return { data, pad, rim, people, color, glow: 0, presence: 0, hit, anchor: new THREE.Vector3(cx, 9, cz) };
   });
 
-  // Popsaná místa, která se nerezervují (kuchyňka, posezení).
-  const spots = new Map(
-    INTERIOR.flatMap((interior, floor) =>
-      interior.spots.map((s) => {
-        const [ox, oz] = building[floor].origin;
-        return [
-          s.id,
-          { floor, anchor: new THREE.Vector3(s.x - ox - CENTER_X, 7, s.z - oz - CENTER_Z) },
-        ] as const;
-      })
-    )
-  );
-
   // Podstavec, na který dopadá stín celé budovy.
   const ground = new THREE.Mesh(new THREE.CircleGeometry(460, 48), new THREE.ShadowMaterial({ opacity: GROUND_SHADOW }));
   ground.rotation.x = -Math.PI / 2;
@@ -523,10 +510,9 @@ export function createBuildingScene(
     onFrame(
       (id) => {
         const n = nodes.find((r) => r.data.id === id);
-        const spot = spots.get(id);
-        if (!n && !spot) return { x: 0, y: 0, visible: false };
-        const f = floors[n ? n.data.floor : (spot as { floor: number }).floor];
-        probe.copy(n ? n.anchor : (spot as { anchor: THREE.Vector3 }).anchor);
+        if (!n) return { x: 0, y: 0, visible: false };
+        const f = floors[n.data.floor];
+        probe.copy(n.anchor);
         probe.add(f.group.position);
         return toScreen(probe, f.opacity > 0.6);
       },
